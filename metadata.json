@@ -1,0 +1,6 @@
+{
+  "name": "The Merchant",
+  "description": "Stock, expiry, planogram, and team tracker for SEDIBA SPAR EXPRESS.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

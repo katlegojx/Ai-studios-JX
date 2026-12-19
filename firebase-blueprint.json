@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "Shop configuration, dropdown lists, fridges, and preferences for one store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categories": { "type": "array", "description": "Editable product categories used by Add screen (max 40)." },
+        "sizes": { "type": "array", "description": "Editable product sizes used by Add screen (max 40)." },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "settings": { "type": "object", "description": "Appearance, notification, and Telegram connection preferences." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "categories", "sizes", "ownerUid", "ownerEmail", "settings", "createdAt", "updatedAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Team member profile with RBAC role for a single store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "contact": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["owner", "manager", "staff"] },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "last_active": { "type": "string", "format": "date-time" },
+        "invite_code": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "contact", "role", "store_id", "last_active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory row tracking stock count, price, expiry date, and fridge placement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "size": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 80 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "price": { "type": "number" },
+        "markdown_price": { "type": "number" },
+        "marked_down": { "type": "boolean" },
+        "low_stock_threshold": { "type": "number" },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "photo_url": { "type": "string", "maxLength": 120000 },
+        "planogram_fridge": { "type": "string", "maxLength": 64 },
+        "planogram_row": { "type": "string", "maxLength": 64 },
+        "planogram_col": { "type": "string", "maxLength": 64 },
+        "sold_7d": { "type": "number" },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "size", "category", "barcode", "supplier", "quantity", "price", "expiry_date", "photo_url", "store_id", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ProductEvent": {
+      "title": "ProductEvent",
+      "description": "Immutable stock audit record (add, edit, markdown, bin, check).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_id": { "type": "string", "maxLength": 128 },
+        "product_name": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["add", "edit", "markdown", "bin", "check"] },
+        "qty": { "type": "number" },
+        "value": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "who": { "type": "string", "maxLength": 120 },
+        "who_uid": { "type": "string", "maxLength": 128 },
+        "when": { "type": "string", "format": "date-time" },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["id", "product_id", "product_name", "type", "qty", "value", "reason", "who", "who_uid", "when", "store_id"]
+    },
+    "WasteEvent": {
+      "title": "WasteEvent",
+      "description": "Binned stock record with waste reason and value.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_id": { "type": "string", "maxLength": 128 },
+        "product_name": { "type": "string", "maxLength": 160 },
+        "qty": { "type": "number" },
+        "reason": { "type": "string", "enum": ["expired", "damaged", "theft", "returned", "other"] },
+        "value": { "type": "number" },
+        "who": { "type": "string", "maxLength": 120 },
+        "who_uid": { "type": "string", "maxLength": 128 },
+        "when": { "type": "string", "format": "date-time" },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["id", "product_id", "product_name", "qty", "reason", "value", "who", "who_uid", "when", "store_id"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "One-time staff invitation managed by the shop owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["manager", "staff"] },
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "used_at": { "type": "string", "format": "date-time" },
+        "used_by": { "type": "string", "maxLength": 128 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "role", "code", "created_by", "store_id", "createdAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Top-level lookup document for redeeming a one-time invite code without exposing team_invites list.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "invite_id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["manager", "staff"] },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "used_at": { "type": "string", "format": "date-time" },
+        "used_by": { "type": "string", "maxLength": 128 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "invite_id", "email", "role", "store_id", "created_by", "createdAt"]
+    },
+    "Milestone": {
+      "title": "Milestone",
+      "description": "Build and shop mission milestone with completion count and notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mission": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["done", "doing", "waiting"] },
+        "completed": { "type": "number" },
+        "total": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1200 },
+        "order": { "type": "number" },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mission", "title", "status", "completed", "total", "notes", "order", "store_id", "updatedAt"]
+    },
+    "OrderDraft": {
+      "title": "OrderDraft",
+      "description": "Supplier reorder draft.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "lines": { "type": "array", "description": "Order line summaries (max 30)." },
+        "status": { "type": "string", "enum": ["draft", "sent", "received"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "store_id": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "supplier", "lines", "status", "date", "store_id"]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Incoming supplier delivery check.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "lines": { "type": "array", "description": "Delivery line items (max 30)." },
+        "checked_by": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "checked", "issue"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "store_id": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "supplier", "lines", "checked_by", "status", "date", "store_id"]
+    },
+    "HandoverNote": {
+      "title": "HandoverNote",
+      "description": "Shift handover note with open tasks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shift": { "type": "string", "maxLength": 64 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "open_tasks": { "type": "array", "description": "Open task notes (max 20)." },
+        "who": { "type": "string", "maxLength": 120 },
+        "when": { "type": "string", "format": "date-time" },
+        "store_id": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "shift", "text", "open_tasks", "who", "when", "store_id"]
+    },
+    "SeasonPlan": {
+      "title": "SeasonPlan",
+      "description": "Seasonal lift and promotional stock plan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "dates": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "expected_lift": { "type": "string", "maxLength": 64 },
+        "store_id": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "dates", "category", "expected_lift", "store_id"]
+    }
+  },
+  "firestore": {
+    "/invite_codes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Single-use invite lookup documents for onboarding verified users without exposing store invite lists."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Single store configuration and settings document."
+    },
+    "/stores/{storeId}/profiles/{uid}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Store team member profiles and RBAC role assignments."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store inventory rows with expiry dates and planogram slot references."
+    },
+    "/stores/{storeId}/product_events/{eventId}": {
+      "schema": { "$ref": "#/entities/ProductEvent" },
+      "description": "Immutable audit trail of product additions, edits, markdowns, bins, and checks."
+    },
+    "/stores/{storeId}/waste_events/{eventId}": {
+      "schema": { "$ref": "#/entities/WasteEvent" },
+      "description": "Immutable waste log entries for reporting and owner analytics."
+    },
+    "/stores/{storeId}/team_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/TeamInvite" },
+      "description": "Owner-managed invite records for team management view."
+    },
+    "/stores/{storeId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/Milestone" },
+      "description": "Project and shop mission milestones shown on Progress screen."
+    },
+    "/stores/{storeId}/order_drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/OrderDraft" },
+      "description": "Supplier reorder drafts linked from Today tasks."
+    },
+    "/stores/{storeId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Incoming delivery checks surfaced on Today tasks."
+    },
+    "/stores/{storeId}/handover_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/HandoverNote" },
+      "description": "Shift handover logs."
+    },
+    "/stores/{storeId}/season_plans/{planId}": {
+      "schema": { "$ref": "#/entities/SeasonPlan" },
+      "description": "Seasonal stock planning records."
+    }
+  }
+}
