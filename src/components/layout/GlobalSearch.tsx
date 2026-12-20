@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import { daysLeftFromExpiry, formatDaysLeft } from '../../lib/utils';
 import type { ScreenId, SearchJumpTarget } from '../../types';
 
@@ -36,7 +37,8 @@ const ACTION_TARGETS: SearchJumpTarget[] = [
 ];
 
 export function GlobalSearch() {
-  const { products, navigate, openProduct, setScanOpen, setSpecToolOpen, openWorkspace } = useApp();
+  const { products, profile, navigate, openProduct, setScanOpen, setSpecToolOpen, openWorkspace } = useApp();
+  const caps = getRoleCapabilities(profile?.role);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -94,12 +96,27 @@ export function GlobalSearch() {
       (s) => !q || s.label.toLowerCase().includes(q) || s.sublabel.toLowerCase().includes(q)
     ).slice(0, q ? 4 : 4);
 
-    const actions = ACTION_TARGETS.filter(
-      (a) => !q || a.label.toLowerCase().includes(q) || a.sublabel.toLowerCase().includes(q)
-    ).slice(0, q ? 4 : 3);
+    const allowedActions = ACTION_TARGETS.filter((a) => {
+      if (a.id === 'a-export') return caps.canExportData;
+      if (a.id === 'a-invite') return caps.canManageTeamInvites;
+      if (a.id === 'a-spec') return caps.canRunSpecAnalyzer;
+      if (a.id.startsWith('a-ws-')) return caps.canUseWorkspace;
+      return true;
+    });
+
+    const actions = allowedActions
+      .filter((a) => !q || a.label.toLowerCase().includes(q) || a.sublabel.toLowerCase().includes(q))
+      .slice(0, q ? 4 : 3);
 
     return { products: productTargets, screens, actions };
-  }, [products, query]);
+  }, [
+    caps.canExportData,
+    caps.canManageTeamInvites,
+    caps.canRunSpecAnalyzer,
+    caps.canUseWorkspace,
+    products,
+    query,
+  ]);
 
   function handleSelect(item: SearchJumpTarget) {
     setOpen(false);

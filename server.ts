@@ -1,16 +1,149 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT || 3000);
+const portArgIdx = process.argv.indexOf('--port');
+const cliPort = portArgIdx !== -1 ? Number(process.argv[portArgIdx + 1]) : NaN;
+const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+
+type UserRole = 'owner' | 'manager' | 'staff';
+
+interface FirebaseAppletConfig {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+const firebaseConfig: FirebaseAppletConfig = (() => {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    return JSON.parse(raw) as FirebaseAppletConfig;
+  } catch {
+    return {};
+  }
+})();
+
+const FIREBASE_PROJECT_ID = firebaseConfig.projectId || 'gen-lang-client-0185931662';
+const FIRESTORE_DATABASE_ID =
+  firebaseConfig.firestoreDatabaseId || 'ai-studio-d120ba99-4086-4061-94cf-a38604e282ce';
+const STORE_ID = 'sediba-spar-express';
+const BOOTSTRAP_OWNER_EMAIL = 'katlegojosh@gmail.com';
+
+const adminApp = getApps().length
+  ? getApp()
+  : initializeApp({ projectId: FIREBASE_PROJECT_ID });
+const adminAuth = getAuth(adminApp);
+
+interface AuthenticatedRequest extends Request {
+  authUser?: {
+    uid: string;
+    email: string;
+    role: UserRole;
+  };
+}
+
+async function resolveCallerRole(uid: string, email: string | undefined, idToken: string): Promise<UserRole | null> {
+  if (email && email.toLowerCase() === BOOTSTRAP_OWNER_EMAIL) {
+    return 'owner';
+  }
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}` +
+    `/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}` +
+    `/documents/stores/${encodeURIComponent(STORE_ID)}/profiles/${encodeURIComponent(uid)}`;
+
+  const resp = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+
+  if (!resp.ok) {
+    return null;
+  }
+
+  const docJson = (await resp.json()) as {
+    fields?: {
+      role?: { stringValue?: string };
+    };
+  };
+  const rawRole = docJson?.fields?.role?.stringValue;
+  if (rawRole === 'owner' || rawRole === 'manager' || rawRole === 'staff') {
+    return rawRole;
+  }
+  return null;
+}
+
+function requireRole(allowedRoles: UserRole[]) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const authHeader = req.headers.authorization;
+    const match = typeof authHeader === 'string' ? /^Bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+    if (!match || !match[1]) {
+      res.status(401).json({
+        error: 'Authentication required. Sign in with your verified Google shop account.',
+      });
+      return;
+    }
+
+    const idToken = match[1].trim();
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(idToken);
+    } catch {
+      res.status(401).json({
+        error: 'Your session token is invalid or expired. Please sign in again.',
+      });
+      return;
+    }
+
+    if (decoded.email_verified !== true) {
+      res.status(403).json({
+        error: 'A verified Google account email is required.',
+      });
+      return;
+    }
+
+    let role: UserRole | null = null;
+    try {
+      role = await resolveCallerRole(decoded.uid, decoded.email, idToken);
+    } catch {
+      res.status(503).json({
+        error: 'Could not verify store membership right now. Please retry.',
+      });
+      return;
+    }
+
+    if (!role) {
+      res.status(403).json({
+        error: 'Store membership required. Ask the shop owner for an invite code.',
+      });
+      return;
+    }
+
+    if (!allowedRoles.includes(role)) {
+      res.status(403).json({
+        error: `Access denied. The ${role} role cannot run this endpoint.`,
+      });
+      return;
+    }
+
+    req.authUser = {
+      uid: decoded.uid,
+      email: decoded.email || '',
+      role,
+    };
+    next();
+  };
+}
 
 app.use(express.json({ limit: '10mb' }));
 
@@ -32,7 +165,7 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-app.post('/api/extract-label', async (req, res) => {
+app.post('/api/extract-label', requireRole(['owner', 'manager', 'staff']), async (req: AuthenticatedRequest, res) => {
   try {
     const { imageBase64, mimeType, categories, sizes } = req.body ?? {};
     if (typeof imageBase64 !== 'string' || !imageBase64.trim()) {
@@ -150,7 +283,7 @@ app.post('/api/extract-label', async (req, res) => {
   }
 });
 
-app.post('/api/parse-spec', async (req, res) => {
+app.post('/api/parse-spec', requireRole(['owner', 'manager']), async (req: AuthenticatedRequest, res) => {
   try {
     const { specText } = req.body ?? {};
     if (typeof specText !== 'string' || !specText.trim()) {
@@ -292,7 +425,7 @@ app.post('/api/parse-spec', async (req, res) => {
   }
 });
 
-app.post('/api/morning-briefing', async (req, res) => {
+app.post('/api/morning-briefing', requireRole(['owner', 'manager']), async (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body ?? {};
     const storeName =

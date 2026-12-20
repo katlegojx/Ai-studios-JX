@@ -1,12 +1,14 @@
 import { AppProvider, useApp } from './contexts/AppContext';
 import { AppShell } from './components/layout/AppShell';
 import { ScanModal } from './components/modals/ScanModal';
+import { ReducedTagsModal } from './components/modals/ReducedTagsModal';
 import { ProductSheet } from './components/modals/ProductSheet';
 import { SpecGeneratorModal } from './components/modals/SpecGeneratorModal';
 import { WorkspaceModal } from './components/modals/WorkspaceModal';
 import { ExpiryCalendarAutoSync } from './components/modals/ExpiryCalendarAutoSync';
 import { ToastStack } from './components/ui/ToastStack';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { getRoleCapabilities } from './lib/rbac';
 import { TodayScreen } from './components/screens/TodayScreen';
 import { StockScreen } from './components/screens/StockScreen';
 import { AddScreen } from './components/screens/AddScreen';
@@ -39,6 +41,8 @@ function AppRouter() {
     return <AuthScreen />;
   }
 
+  const caps = getRoleCapabilities(profile.role);
+
   return (
     <AppShell>
       {activeScreen === 'today' && <TodayScreen />}
@@ -51,10 +55,13 @@ function AppRouter() {
       {activeScreen === 'settings' && <SettingsScreen />}
 
       <ScanModal />
+      <ReducedTagsModal />
       <ProductSheet />
-      <SpecGeneratorModal open={specToolOpen} onClose={() => setSpecToolOpen(false)} />
-      <WorkspaceModal />
-      <ExpiryCalendarAutoSync />
+      {caps.canRunSpecAnalyzer && (
+        <SpecGeneratorModal open={specToolOpen} onClose={() => setSpecToolOpen(false)} />
+      )}
+      {caps.canUseWorkspace && <WorkspaceModal />}
+      {caps.canUseWorkspace && <ExpiryCalendarAutoSync />}
       <ToastStack />
     </AppShell>
   );

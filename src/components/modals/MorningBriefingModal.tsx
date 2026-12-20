@@ -14,6 +14,7 @@ import { CalendarApiError } from '../../lib/calendarApi';
 import { STORE_NAME } from '../../lib/constants';
 import { createDocumentWithText } from '../../lib/docsApi';
 import { createGoogleTask, listTaskLists } from '../../lib/tasksApi';
+import { getRoleCapabilities } from '../../lib/rbac';
 import { daysLeftFromExpiry, formatShortDate, formatZAR, todayISO } from '../../lib/utils';
 import { GoogleMark } from '../ui/GoogleMark';
 
@@ -39,6 +40,8 @@ interface MorningBriefingModalProps {
 
 export function MorningBriefingModal({ open, onClose }: MorningBriefingModalProps) {
   const {
+    firebaseUser,
+    profile,
     store,
     products,
     wasteEvents,
@@ -50,6 +53,7 @@ export function MorningBriefingModal({ open, onClose }: MorningBriefingModalProp
     clearWorkspaceToken,
     notify,
   } = useApp();
+  const caps = getRoleCapabilities(profile?.role);
 
   const [briefing, setBriefing] = useState<MorningBriefingResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -152,13 +156,25 @@ export function MorningBriefingModal({ open, onClose }: MorningBriefingModalProp
   }, [store?.name, products, wasteEvents, deliveries, orderDrafts, handoverNotes]);
 
   const generateBriefing = useCallback(async () => {
+    if (!caps.canGenerateMorningBriefing) {
+      setError('Manager or owner access is required to generate a store-wide morning briefing.');
+      return;
+    }
+    if (!firebaseUser) {
+      setError('Sign in with your verified Google shop account to generate the AI morning briefing.');
+      return;
+    }
     setLoading(true);
     setError(null);
     setCheckedItems(new Set());
     try {
+      const idToken = await firebaseUser.getIdToken();
       const res = await fetch('/api/morning-briefing', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify(snapshot),
       });
       const data = await res.json();
@@ -171,13 +187,13 @@ export function MorningBriefingModal({ open, onClose }: MorningBriefingModalProp
     } finally {
       setLoading(false);
     }
-  }, [snapshot]);
+  }, [caps.canGenerateMorningBriefing, firebaseUser, snapshot]);
 
   useEffect(() => {
-    if (open && !briefing && !loading) {
+    if (open && !briefing && !loading && caps.canGenerateMorningBriefing) {
       void generateBriefing();
     }
-  }, [open, briefing, loading, generateBriefing]);
+  }, [open, briefing, loading, caps.canGenerateMorningBriefing, generateBriefing]);
 
   async function ensureToken(): Promise<string | null> {
     if (googleAccessToken) return googleAccessToken;

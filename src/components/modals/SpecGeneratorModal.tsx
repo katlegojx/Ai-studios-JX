@@ -20,6 +20,7 @@ import {
   type ParsedSpec,
   type RequirementFinding,
 } from '../../lib/codegen';
+import { getRoleCapabilities } from '../../lib/rbac';
 import { useApp } from '../../contexts/AppContext';
 
 const CATEGORY_LABEL: Record<FindingCategory, string> = {
@@ -37,7 +38,8 @@ export function SpecGeneratorModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { notify } = useApp();
+  const { firebaseUser, profile, notify } = useApp();
+  const caps = getRoleCapabilities(profile?.role);
   const [specText, setSpecText] = useState('');
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +110,14 @@ export function SpecGeneratorModal({
   }
 
   async function handleParse() {
+    if (!caps.canRunSpecAnalyzer) {
+      setError('Owner or manager access is required to run the Spec Analyzer.');
+      return;
+    }
+    if (!firebaseUser) {
+      setError('Sign in with your verified Google shop account to run the Spec Analyzer.');
+      return;
+    }
     if (!specText.trim()) {
       setError('Paste or upload a specification before parsing.');
       return;
@@ -115,9 +125,13 @@ export function SpecGeneratorModal({
     setParsing(true);
     setError(null);
     try {
+      const idToken = await firebaseUser.getIdToken();
       const res = await fetch('/api/parse-spec', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({ specText }),
       });
       const data = await res.json();

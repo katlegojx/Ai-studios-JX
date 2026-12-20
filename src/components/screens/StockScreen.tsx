@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ClipboardCheck, Plus, ScanBarcode, Search, Sheet } from 'lucide-react';
+import { ClipboardCheck, Plus, Printer, ScanBarcode, Search, Sheet, Truck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import { computeAuditSummary, loadStockAuditSession } from '../../lib/stockAuditStorage';
 import { StockAuditPanel } from '../stock/StockAuditPanel';
 import { InstantBarcodeSearch } from '../stock/InstantBarcodeSearch';
@@ -27,7 +28,8 @@ export function StockScreen() {
     profile,
     openProduct,
     openAddWithPrefill,
-    setScanOpen,
+    openScanner,
+    openReducedTags,
     openWorkspace,
     hasMoreProducts,
     loadingMoreProducts,
@@ -39,6 +41,7 @@ export function StockScreen() {
   const [filter, setFilter] = useState<StockFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sort, setSort] = useState<StockSort>('expiry');
+  const caps = getRoleCapabilities(profile?.role);
 
   const auditCheckedCount = useMemo(() => {
     const sess = loadStockAuditSession(store?.id || 'sediba-spar-express', profile?.id);
@@ -111,17 +114,35 @@ export function StockScreen() {
             <ClipboardCheck className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
             {auditCheckedCount > 0 ? `Audit (${auditCheckedCount}/${products.length})` : 'Audit'}
           </button>
+          {caps.canUseWorkspace && (
+            <button
+              type="button"
+              onClick={() => openWorkspace('sheets')}
+              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sheet className="w-4 h-4" />
+              Sheets
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => openWorkspace('sheets')}
+            onClick={() => openReducedTags()}
             className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
-            <Sheet className="w-4 h-4" />
-            Sheets
+            <Printer className="w-4 h-4 text-red-600 dark:text-red-400" />
+            Reduced tags
           </button>
           <button
             type="button"
-            onClick={() => setScanOpen(true)}
+            onClick={() => openScanner('receive')}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Truck className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+            Rapid receive
+          </button>
+          <button
+            type="button"
+            onClick={() => openScanner('lookup')}
             className="h-10 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
             <ScanBarcode className="w-4 h-4" />

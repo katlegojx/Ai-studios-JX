@@ -312,9 +312,12 @@ service cloud.firestore {
 
     function isValidUserPreference(data) {
       return data.keys().hasAll(['updatedAt'])
-        && data.keys().hasOnly(['calendarId', 'calendarName', 'updatedAt'])
+        && data.keys().hasOnly(['calendarId', 'calendarName', 'theme', 'motion', 'sound', 'updatedAt'])
         && (!('calendarId' in data) || isValidString(data.calendarId, 1, 256))
         && (!('calendarName' in data) || isValidString(data.calendarName, 0, 160))
+        && (!('theme' in data) || data.theme in ['dark', 'light', 'system'])
+        && (!('motion' in data) || data.motion in ['system', 'on', 'off'])
+        && (!('sound' in data) || data.sound in ['on', 'off'])
         && data.updatedAt is timestamp;
     }
 

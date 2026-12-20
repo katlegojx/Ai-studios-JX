@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import {
   clearStockAuditSession,
   computeAuditSummary,
@@ -43,7 +44,8 @@ interface StockAuditPanelProps {
 }
 
 export function StockAuditPanel({ onBackToStock }: StockAuditPanelProps) {
-  const { products, store, profile, updateProduct, notify } = useApp();
+  const { products, store, effectiveSettings, profile, updateProduct, notify } = useApp();
+  const caps = getRoleCapabilities(profile?.role);
   const storeId = store?.id || 'sediba-spar-express';
 
   const [session, setSession] = useState<StockAuditSession>(() =>
@@ -205,7 +207,7 @@ export function StockAuditPanel({ onBackToStock }: StockAuditPanelProps) {
       status: nextStatus,
       syncedToStock: counted === expectedQty,
     });
-    playTone('success', store?.settings.sound ?? 'on');
+    playTone('success', effectiveSettings.sound);
   }
 
   function handleMarkMissing(productId: string, expectedQty: number) {
@@ -214,7 +216,7 @@ export function StockAuditPanel({ onBackToStock }: StockAuditPanelProps) {
       status: 'missing',
       syncedToStock: false,
     });
-    playTone('warn', store?.settings.sound ?? 'on');
+    playTone('warn', effectiveSettings.sound);
   }
 
   async function applyAllVariances() {
@@ -364,15 +366,17 @@ export function StockAuditPanel({ onBackToStock }: StockAuditPanelProps) {
           >
             Back to stock
           </button>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={products.length === 0}
-            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
-          >
-            <Download className="w-4 h-4" />
-            CSV
-          </button>
+          {caps.canExportData && (
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              disabled={products.length === 0}
+              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              CSV
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePushToKeep}

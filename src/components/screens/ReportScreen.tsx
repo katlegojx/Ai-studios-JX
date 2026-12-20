@@ -14,8 +14,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, Mail } from 'lucide-react';
+import { Download, Lock, Mail } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import {
   daysLeftFromExpiry,
   exportCSV,
@@ -51,14 +52,16 @@ export function ReportScreen() {
     hasMoreWasteEvents,
     loadingMoreWasteEvents,
     loadMoreWasteEvents,
-    store,
+    effectiveSettings,
+    profile,
   } = useApp();
 
+  const caps = getRoleCapabilities(profile?.role);
   const [period, setPeriod] = useState<7 | 30 | 90>(30);
   const [trendMode, setTrendMode] = useState<'units' | 'value'>('units');
   const isDark =
     typeof document !== 'undefined' &&
-    (store?.settings.theme === 'dark' || document.documentElement.classList.contains('dark'));
+    (effectiveSettings.theme === 'dark' || document.documentElement.classList.contains('dark'));
   const palette = isDark ? CHART_PALETTE_DARK : CHART_PALETTE_LIGHT;
 
   const axisColor = isDark ? '#8fa09a' : '#54605b';
@@ -219,6 +222,166 @@ export function ReportScreen() {
   if (dataStatus === 'loading') return <LoadingSkeleton rows={6} />;
   if (dataStatus === 'error') {
     return <ErrorState message={dataError || 'Could not load report data.'} onRetry={reloadAllData} />;
+  }
+
+  if (!caps.canViewStoreReports) {
+    const cutoff = Date.now() - period * 86400000;
+    const myEvents = productEvents.filter((e) => new Date(e.when).getTime() >= cutoff);
+    const myChecks = myEvents.filter((e) => e.type === 'add' || e.type === 'edit' || e.type === 'check').length;
+    const myMarkdowns = myEvents.filter((e) => e.type === 'markdown').length;
+
+    return (
+      <div className="space-y-6 animate-merchant-in">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              Personal floor activity · last {period} days
+            </p>
+            <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100 mt-1">
+              Report
+            </h1>
+          </div>
+
+          <div className="inline-flex p-1 rounded-lg bg-neutral-200/70 dark:bg-neutral-900 self-start sm:self-auto">
+            {([7, 30, 90] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setPeriod(d)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  period === d
+                    ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                }`}
+              >
+                {d}d
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
+          <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+          <div>
+            <p className="font-semibold">Limited report view (Staff)</p>
+            <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+              Store-wide valuation KPIs, peer logs, CSV exports, and Gmail report dispatches require Manager or Owner access. Below is your personal activity only.
+            </p>
+          </div>
+        </div>
+
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
+          {[
+            { label: 'Your bins logged', value: `${metrics.periodWaste.length} entries` },
+            { label: 'Units binned by you', value: `${metrics.itemsBinned}` },
+            { label: 'Your stock updates', value: `${myChecks}` },
+            { label: 'Your markdowns', value: `${myMarkdowns}` },
+          ].map((k) => (
+            <div
+              key={k.label}
+              className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-4"
+            >
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">{k.label}</p>
+              <p className="text-xl lg:text-2xl font-bold font-mono tabular-nums mt-2 text-neutral-900 dark:text-neutral-100">
+                {k.value}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800">
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Your waste log ({metrics.periodWaste.length})
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              Items binned by your account in the past {period} days
+            </p>
+          </div>
+
+          {metrics.periodWaste.length === 0 ? (
+            <p className="p-8 text-center text-sm text-neutral-500">
+              You have not logged any waste entries in the past {period} days.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse min-w-[460px]">
+                <thead>
+                  <tr className="border-b border-neutral-100 dark:border-neutral-800 text-left text-xs text-neutral-500 dark:text-neutral-400">
+                    <th className="py-2.5 px-5 font-medium">Product</th>
+                    <th className="py-2.5 px-3 font-medium">Reason</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Qty</th>
+                    <th className="py-2.5 px-5 font-medium text-right">Logged</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+                  {metrics.periodWaste.map((w) => (
+                    <tr key={w.id}>
+                      <td className="py-3 px-5 font-medium text-neutral-900 dark:text-neutral-100">
+                        {w.product_name}
+                      </td>
+                      <td className="py-3 px-3 text-xs capitalize text-neutral-600 dark:text-neutral-300">
+                        {w.reason}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+                        {w.qty}
+                      </td>
+                      <td className="py-3 px-5 text-right text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                        {formatRelativeTime(w.when)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {hasMoreWasteEvents && (
+                <div className="p-4 border-t border-neutral-100 dark:border-neutral-800 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreWasteEvents}
+                    onClick={() => void loadMoreWasteEvents()}
+                    className="h-9 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {loadingMoreWasteEvents ? 'Loading more entries...' : 'Load more waste entries'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800">
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Your recent stock activity ({myEvents.length})
+            </h2>
+          </div>
+          {myEvents.length === 0 ? (
+            <p className="p-8 text-center text-sm text-neutral-500">
+              No personal stock updates recorded in the past {period} days.
+            </p>
+          ) : (
+            <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+              {myEvents.slice(0, 20).map((evt) => (
+                <li key={evt.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                      {evt.product_name}
+                    </div>
+                    <div className="text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                      <span className="capitalize font-medium">{evt.type}</span> · {evt.reason || 'Floor update'}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 tabular-nums text-neutral-500 dark:text-neutral-400">
+                    <div className="font-mono text-neutral-900 dark:text-neutral-100">{evt.qty} u</div>
+                    <div>{formatRelativeTime(evt.when)}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    );
   }
 
   const useCategoryBarChart = metrics.byCategory.length > 5;

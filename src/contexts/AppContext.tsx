@@ -12,18 +12,18 @@ import {
   doc,
   documentId,
   getDoc,
-  getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
-  startAfter,
   updateDoc,
   where,
   writeBatch,
   type QueryConstraint,
   type QueryDocumentSnapshot,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import {
   auth,
@@ -40,9 +40,7 @@ import {
   buildSampleDeliveries,
   buildSampleHandovers,
   buildSampleMilestones,
-  buildSampleMissions,
   buildSampleOrders,
-  buildSamplePlanogramCells,
   buildSampleProductEvents,
   buildSampleProducts,
   buildSampleSeasonPlans,
@@ -50,10 +48,10 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
   DEFAULT_SIZES,
-  FRIDGES,
   STORE_ID,
   STORE_NAME,
 } from '../lib/constants';
+import { getRoleCapabilities } from '../lib/rbac';
 import {
   makeId,
   makeInviteCode,
@@ -63,13 +61,10 @@ import {
 import type {
   AppSettings,
   Delivery,
-  FridgeDefinition,
   HandoverNote,
   Milestone,
   MilestoneStatus,
-  Mission,
   OrderDraft,
-  PlanogramCell,
   Product,
   ProductEvent,
   Profile,
@@ -99,6 +94,27 @@ export interface AddDraftPrefill {
 }
 
 export type WorkspaceTabId = 'calendar' | 'gmail' | 'sheets' | 'tasks' | 'docs';
+export type ScanModalMode = 'lookup' | 'receive';
+
+export interface SyncState {
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+  lastSyncedAt: number | null;
+}
+
+export interface DeliveryReceiveLine {
+  lineId: string;
+  barcode: string;
+  productId?: string;
+  name: string;
+  size: string;
+  category: string;
+  supplier: string;
+  price: number;
+  qtyReceived: number;
+  expiryDate: string;
+  isNew: boolean;
+}
 
 export interface WorkspacePrefill {
   title?: string;
@@ -159,25 +175,35 @@ interface AppContextValue {
 
   // Entities
   store: Store | null;
+  effectiveSettings: AppSettings;
   products: Product[];
   productEvents: ProductEvent[];
   wasteEvents: WasteEvent[];
   teamProfiles: Profile[];
   teamInvites: TeamInvite[];
   milestones: Milestone[];
-  missions: Mission[];
-  fridges: FridgeDefinition[];
-  planogramCells: PlanogramCell[];
   orderDrafts: OrderDraft[];
   deliveries: Delivery[];
   handoverNotes: HandoverNote[];
   seasonPlans: SeasonPlan[];
+
+  // Live sync status
+  syncState: SyncState;
 
   // Navigation & global overlays
   activeScreen: ScreenId;
   navigate: (screen: ScreenId) => void;
   scanOpen: boolean;
   setScanOpen: (open: boolean) => void;
+  scanMode: ScanModalMode;
+  setScanMode: (mode: ScanModalMode) => void;
+  preselectedDeliveryId: string | null;
+  setPreselectedDeliveryId: (id: string | null) => void;
+  openScanner: (mode?: ScanModalMode, deliveryId?: string | null) => void;
+  reducedTagsOpen: boolean;
+  setReducedTagsOpen: (open: boolean) => void;
+  reducedTagsInitialIds: string[];
+  openReducedTags: (productIds?: string[]) => void;
   specToolOpen: boolean;
   setSpecToolOpen: (open: boolean) => void;
   selectedProductId: string | null;
@@ -199,19 +225,28 @@ interface AppContextValue {
   updateProduct: (id: string, patch: Partial<Product>, reason?: string) => Promise<void>;
   mergeProductStock: (id: string, addedQty: number, newExpiry?: string) => Promise<void>;
   markdownProduct: (id: string, markdownPrice: number) => Promise<void>;
+  bulkMarkdownProducts: (items: { id: string; markdownPrice: number }[]) => Promise<void>;
   binProduct: (id: string, qty: number, reason: WasteReason) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   assignPlanogramCell: (productId: string, fridgeId: string, row: string, col: string) => Promise<void>;
   removePlanogramCell: (productId: string) => Promise<void>;
   updateMilestone: (id: string, patch: { status?: MilestoneStatus; completed?: number; notes?: string }) => Promise<void>;
   markDeliveryChecked: (deliveryId: string) => Promise<void>;
+  receiveDeliveryBatch: (input: {
+    deliveryId?: string | null;
+    supplier: string;
+    date: string;
+    lines: DeliveryReceiveLine[];
+  }) => Promise<void>;
   sendOrderDraft: (draftId: string) => Promise<void>;
   createInvite: (email: string, role: 'manager' | 'staff') => Promise<TeamInvite>;
   changeMemberRole: (uid: string, role: UserRole) => Promise<void>;
   removeMember: (uid: string) => Promise<void>;
+  updateUiPreferences: (patch: Partial<Pick<AppSettings, 'theme' | 'motion' | 'sound'>>) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   updateCategories: (categories: string[]) => Promise<void>;
   updateSizes: (sizes: string[]) => Promise<void>;
+  addHandoverNote: (input: { shift: string; text: string; open_tasks: string[] }) => Promise<void>;
   seedSampleShopData: () => Promise<void>;
 }
 
@@ -331,15 +366,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [dataError, setDataError] = useState<string | null>(null);
 
   const [store, setStore] = useState<Store | null>(null);
+  const [userUiPrefs, setUserUiPrefs] = useState<Partial<Pick<AppSettings, 'theme' | 'motion' | 'sound'>>>({});
   const [products, setProducts] = useState<Product[]>([]);
   const [productEvents, setProductEvents] = useState<ProductEvent[]>([]);
   const [wasteEvents, setWasteEvents] = useState<WasteEvent[]>([]);
   const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInvite[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
-  const [missions, setMissions] = useState<Mission[]>([]);
-  const [fridges, setFridges] = useState<FridgeDefinition[]>([]);
-  const [planogramCells, setPlanogramCells] = useState<PlanogramCell[]>([]);
   const [orderDrafts, setOrderDrafts] = useState<OrderDraft[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [handoverNotes, setHandoverNotes] = useState<HandoverNote[]>([]);
@@ -354,10 +387,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hasMoreTeamInvites, setHasMoreTeamInvites] = useState(false);
   const [loadingMoreTeamInvites, setLoadingMoreTeamInvites] = useState(false);
 
-  const productsCursorRef = useRef<QueryDocumentSnapshot | null>(null);
-  const wasteCursorRef = useRef<QueryDocumentSnapshot | null>(null);
-  const productEventsCursorRef = useRef<QueryDocumentSnapshot | null>(null);
-  const invitesCursorRef = useRef<QueryDocumentSnapshot | null>(null);
+  const [syncState, setSyncState] = useState<SyncState>({
+    hasPendingWrites: false,
+    fromCache: false,
+    lastSyncedAt: null,
+  });
+
+  const activeUnsubsRef = useRef<Record<string, Unsubscribe>>({});
+  const metaMapRef = useRef<Record<string, { pending: boolean; fromCache: boolean }>>({});
+  const productsLimitRef = useRef<number>(PRODUCTS_PAGE_SIZE);
+  const wasteLimitRef = useRef<number>(EVENTS_PAGE_SIZE);
+  const productEventsLimitRef = useRef<number>(EVENTS_PAGE_SIZE);
+  const invitesLimitRef = useRef<number>(INVITES_PAGE_SIZE);
   const loadedSectionsRef = useRef<{ productEvents: boolean; milestones: boolean; team: boolean }>({
     productEvents: false,
     milestones: false,
@@ -366,21 +407,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>('today');
   const [scanOpen, setScanOpen] = useState(false);
+  const [scanMode, setScanMode] = useState<ScanModalMode>('lookup');
+  const [preselectedDeliveryId, setPreselectedDeliveryId] = useState<string | null>(null);
+  const [reducedTagsOpen, setReducedTagsOpen] = useState(false);
+  const [reducedTagsInitialIds, setReducedTagsInitialIds] = useState<string[]>([]);
   const [specToolOpen, setSpecToolOpen] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [selectedProductMode, setSelectedProductMode] = useState<'view' | 'merge'>('view');
   const [addPrefill, setAddPrefill] = useState<AddDraftPrefill | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const recordSnapshotMeta = useCallback((slot: string, pending: boolean, fromCache: boolean) => {
+    metaMapRef.current[slot] = { pending, fromCache };
+    const entries = Object.values(metaMapRef.current);
+    const anyPending = entries.some((e) => e.pending);
+    const anyCache = entries.some((e) => e.fromCache);
+    setSyncState((prev) => ({
+      hasPendingWrites: anyPending,
+      fromCache: anyCache,
+      lastSyncedAt: !anyPending ? Date.now() : prev.lastSyncedAt,
+    }));
+  }, []);
+
+  const teardownLiveListeners = useCallback(() => {
+    Object.values(activeUnsubsRef.current).forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+    activeUnsubsRef.current = {};
+    metaMapRef.current = {};
+    loadedSectionsRef.current = { productEvents: false, milestones: false, team: false };
+    setSyncState({ hasPendingWrites: false, fromCache: false, lastSyncedAt: null });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      teardownLiveListeners();
+    };
+  }, [teardownLiveListeners]);
+
+  const effectiveSettings = useMemo<AppSettings>(
+    () => ({
+      ...(store?.settings || DEFAULT_SETTINGS),
+      ...userUiPrefs,
+    }),
+    [store?.settings, userUiPrefs]
+  );
+
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   useEffect(() => {
-    if (store?.settings) {
-      settingsRef.current = store.settings;
-      applyThemeAndMotion(store.settings);
-    } else {
-      applyThemeAndMotion(DEFAULT_SETTINGS);
-    }
-  }, [store?.settings]);
+    settingsRef.current = effectiveSettings;
+    applyThemeAndMotion(effectiveSettings);
+  }, [effectiveSettings]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -431,12 +512,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadDemoData = useCallback((asRole: UserRole = 'owner') => {
+    teardownLiveListeners();
     const demoProfiles = buildDemoTeamProfiles();
     const chosenProfile = demoProfiles.find((p) => p.role === asRole) || demoProfiles[0];
     setDemoMode(true);
     setNeedsInvite(false);
     setAuthError(null);
     setProfile(chosenProfile);
+    setUserUiPrefs({});
     setStore({
       id: STORE_ID,
       name: STORE_NAME,
@@ -448,15 +531,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       seeded: true,
     });
     setProducts(buildSampleProducts('demo-owner'));
-    setWasteEvents(buildSampleWasteEvents('demo-owner'));
-    setProductEvents(buildSampleProductEvents('demo-owner'));
+    setWasteEvents(
+      asRole === 'staff'
+        ? buildSampleWasteEvents('demo-owner').filter((w) => w.who_uid === chosenProfile.id)
+        : buildSampleWasteEvents('demo-owner')
+    );
+    setProductEvents(
+      asRole === 'staff'
+        ? buildSampleProductEvents('demo-owner').filter((e) => e.who_uid === chosenProfile.id)
+        : buildSampleProductEvents('demo-owner')
+    );
     setMilestones(buildSampleMilestones());
-    setMissions(buildSampleMissions());
-    setFridges(FRIDGES);
-    setPlanogramCells(buildSamplePlanogramCells(buildSampleProducts('demo-owner')));
     setDeliveries(buildSampleDeliveries());
     setOrderDrafts(buildSampleOrders());
-    setHandoverNotes(buildSampleHandovers('demo-owner'));
+    setHandoverNotes(
+      asRole === 'staff'
+        ? buildSampleHandovers('demo-owner').filter((h) => h.who_uid === chosenProfile.id)
+        : buildSampleHandovers('demo-owner')
+    );
     setSeasonPlans(buildSampleSeasonPlans());
     setTeamProfiles(asRole === 'staff' ? [chosenProfile] : demoProfiles);
     setTeamInvites([
@@ -472,10 +564,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date(Date.now() - 2 * 3600000).toISOString(),
       },
     ]);
-    productsCursorRef.current = null;
-    wasteCursorRef.current = null;
-    productEventsCursorRef.current = null;
-    invitesCursorRef.current = null;
     setHasMoreProducts(false);
     setHasMoreWasteEvents(false);
     setHasMoreProductEvents(false);
@@ -488,165 +576,266 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [teardownLiveListeners]);
 
-  // Load ONLY the collections needed for the initial Today/Stock experience.
-  const loadStoreCollections = useCallback(async (activeProfile: Profile) => {
-    setDataStatus('loading');
-    setDataError(null);
-    productsCursorRef.current = null;
-    wasteCursorRef.current = null;
-    productEventsCursorRef.current = null;
-    invitesCursorRef.current = null;
-    loadedSectionsRef.current = { productEvents: false, milestones: false, team: false };
+  const subscribeProducts = useCallback(
+    (lim: number, onReady?: () => void) => {
+      activeUnsubsRef.current.products?.();
+      activeUnsubsRef.current.products = onSnapshot(
+        query(
+          collection(db, 'stores', STORE_ID, 'products'),
+          orderBy('expiry_date', 'asc'),
+          orderBy(documentId(), 'asc'),
+          limit(lim)
+        ),
+        { includeMetadataChanges: true },
+        (snap) => {
+          recordSnapshotMeta('products', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+          setProducts(snap.docs.map(mapProductDoc));
+          setHasMoreProducts(snap.docs.length >= lim);
+          setLoadingMoreProducts(false);
+          onReady?.();
+        },
+        (err) => {
+          setLoadingMoreProducts(false);
+          setDataError(err.message || 'Unable to sync store products.');
+          setDataStatus('error');
+        }
+      );
+    },
+    [recordSnapshotMeta]
+  );
 
-    try {
-      const storeRef = doc(db, 'stores', STORE_ID);
+  const subscribeWasteEvents = useCallback(
+    (activeProfile: Profile, lim: number) => {
+      activeUnsubsRef.current.waste?.();
       const isStaff = activeProfile.role === 'staff';
       const wasteConstraints: QueryConstraint[] = isStaff
-        ? [where('who_uid', '==', activeProfile.id), orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)]
-        : [orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)];
+        ? [where('who_uid', '==', activeProfile.id), orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(lim)]
+        : [orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(lim)];
+      activeUnsubsRef.current.waste = onSnapshot(
+        query(collection(db, 'stores', STORE_ID, 'waste_events'), ...wasteConstraints),
+        { includeMetadataChanges: true },
+        (snap) => {
+          recordSnapshotMeta('waste', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+          setWasteEvents(snap.docs.map(mapWasteEventDoc));
+          setHasMoreWasteEvents(snap.docs.length >= lim);
+          setLoadingMoreWasteEvents(false);
+        },
+        () => {
+          setLoadingMoreWasteEvents(false);
+        }
+      );
+    },
+    [recordSnapshotMeta]
+  );
 
-      const [storeSnap, prodSnap, wasteSnap, delSnap, ordSnap, fridgeSnap, missionSnap, cellSnap, prefSnap] = await Promise.all([
-        getDoc(storeRef),
-        getDocs(
-          query(
-            collection(db, 'stores', STORE_ID, 'products'),
-            orderBy('expiry_date', 'asc'),
-            orderBy(documentId(), 'asc'),
-            limit(PRODUCTS_PAGE_SIZE)
-          )
-        ),
-        getDocs(query(collection(db, 'stores', STORE_ID, 'waste_events'), ...wasteConstraints)),
-        getDocs(
-          query(
-            collection(db, 'stores', STORE_ID, 'deliveries'),
-            orderBy('date', 'asc'),
-            limit(OPS_PAGE_SIZE)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'stores', STORE_ID, 'order_drafts'),
-            orderBy('date', 'asc'),
-            limit(OPS_PAGE_SIZE)
-          )
-        ),
-        getDocs(query(collection(db, 'stores', STORE_ID, 'fridges'), orderBy('order', 'asc'))),
-        getDocs(query(collection(db, 'stores', STORE_ID, 'missions'), orderBy('order', 'asc'))),
-        getDocs(query(collection(db, 'stores', STORE_ID, 'planogram_cells'))),
-        getDoc(doc(db, 'users', activeProfile.id, 'preferences', 'calendar')).catch(() => null),
-      ]);
+  const subscribeProductEvents = useCallback(
+    (activeProfile: Profile, lim: number) => {
+      activeUnsubsRef.current.productEvents?.();
+      const isStaff = activeProfile.role === 'staff';
+      const constraints: QueryConstraint[] = isStaff
+        ? [where('who_uid', '==', activeProfile.id), orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(lim)]
+        : [orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(lim)];
+      activeUnsubsRef.current.productEvents = onSnapshot(
+        query(collection(db, 'stores', STORE_ID, 'product_events'), ...constraints),
+        { includeMetadataChanges: true },
+        (snap) => {
+          recordSnapshotMeta('productEvents', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+          setProductEvents(snap.docs.map(mapProductEventDoc));
+          setHasMoreProductEvents(snap.docs.length >= lim);
+        },
+        () => {
+          loadedSectionsRef.current.productEvents = false;
+        }
+      );
+    },
+    [recordSnapshotMeta]
+  );
 
-      if (storeSnap.exists()) {
-        const d = storeSnap.data();
-        setStore({
-          id: String(d.id || STORE_ID),
-          name: String(d.name || STORE_NAME),
-          categories: Array.isArray(d.categories) ? d.categories.map(String) : [...DEFAULT_CATEGORIES],
-          sizes: Array.isArray(d.sizes) ? d.sizes.map(String) : [...DEFAULT_SIZES],
-          ownerUid: String(d.ownerUid || ''),
-          ownerEmail: String(d.ownerEmail || BOOTSTRAP_OWNER_EMAIL),
-          settings: {
-            ...DEFAULT_SETTINGS,
-            ...(d.settings && typeof d.settings === 'object' ? d.settings : {}),
-          },
-          seeded: Boolean(d.seeded),
-        });
-      }
+  const subscribeTeamInvites = useCallback(
+    (lim: number) => {
+      activeUnsubsRef.current.teamInvites?.();
+      activeUnsubsRef.current.teamInvites = onSnapshot(
+        query(
+          collection(db, 'stores', STORE_ID, 'team_invites'),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          limit(lim)
+        ),
+        { includeMetadataChanges: true },
+        (snap) => {
+          recordSnapshotMeta('teamInvites', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+          setTeamInvites(snap.docs.map(mapInviteDoc));
+          setHasMoreTeamInvites(snap.docs.length >= lim);
+          setLoadingMoreTeamInvites(false);
+        },
+        () => {
+          setLoadingMoreTeamInvites(false);
+        }
+      );
+    },
+    [recordSnapshotMeta]
+  );
 
-      setFridges(
-        fridgeSnap.empty
-          ? FRIDGES
-          : fridgeSnap.docs.map((ds) => {
+  // Live multi-device sync + offline IndexedDB cache listeners
+  const loadStoreCollections = useCallback(
+    async (activeProfile: Profile) => {
+      teardownLiveListeners();
+      setDataStatus('loading');
+      setDataError(null);
+      productsLimitRef.current = PRODUCTS_PAGE_SIZE;
+      wasteLimitRef.current = EVENTS_PAGE_SIZE;
+      productEventsLimitRef.current = EVENTS_PAGE_SIZE;
+      invitesLimitRef.current = INVITES_PAGE_SIZE;
+
+      const isStaff = activeProfile.role === 'staff';
+      const handoverConstraints: QueryConstraint[] = isStaff
+        ? [where('who_uid', '==', activeProfile.id), orderBy('when', 'desc'), limit(20)]
+        : [orderBy('when', 'desc'), limit(20)];
+
+      let initialReady = false;
+      const markReady = () => {
+        if (!initialReady) {
+          initialReady = true;
+          setDataStatus('ready');
+        }
+      };
+
+      activeUnsubsRef.current.store = onSnapshot(
+        doc(db, 'stores', STORE_ID),
+        { includeMetadataChanges: true },
+        (storeSnap) => {
+          recordSnapshotMeta('store', storeSnap.metadata.hasPendingWrites, storeSnap.metadata.fromCache);
+          if (storeSnap.exists()) {
+            const d = storeSnap.data();
+            setStore({
+              id: String(d.id || STORE_ID),
+              name: String(d.name || STORE_NAME),
+              categories: Array.isArray(d.categories) ? d.categories.map(String) : [...DEFAULT_CATEGORIES],
+              sizes: Array.isArray(d.sizes) ? d.sizes.map(String) : [...DEFAULT_SIZES],
+              ownerUid: String(d.ownerUid || ''),
+              ownerEmail: String(d.ownerEmail || BOOTSTRAP_OWNER_EMAIL),
+              settings: {
+                ...DEFAULT_SETTINGS,
+                ...(d.settings && typeof d.settings === 'object' ? d.settings : {}),
+              },
+              seeded: Boolean(d.seeded),
+            });
+          }
+          markReady();
+        },
+        (err) => {
+          setDataError(err.message || 'Unable to load store records.');
+          setDataStatus('error');
+        }
+      );
+
+      activeUnsubsRef.current.calPref = onSnapshot(
+        doc(db, 'users', activeProfile.id, 'preferences', 'calendar'),
+        (prefSnap) => {
+          if (prefSnap.exists()) {
+            const pd = prefSnap.data();
+            setPreferredCalendarId(typeof pd.calendarId === 'string' ? pd.calendarId : null);
+          } else {
+            setPreferredCalendarId(null);
+          }
+        },
+        () => {}
+      );
+
+      activeUnsubsRef.current.uiPref = onSnapshot(
+        doc(db, 'users', activeProfile.id, 'preferences', 'ui'),
+        (uiPrefSnap) => {
+          if (uiPrefSnap.exists()) {
+            const ud = uiPrefSnap.data();
+            const nextUi: Partial<Pick<AppSettings, 'theme' | 'motion' | 'sound'>> = {};
+            if (ud.theme === 'dark' || ud.theme === 'light' || ud.theme === 'system') nextUi.theme = ud.theme;
+            if (ud.motion === 'system' || ud.motion === 'on' || ud.motion === 'off') nextUi.motion = ud.motion;
+            if (ud.sound === 'on' || ud.sound === 'off') nextUi.sound = ud.sound;
+            setUserUiPrefs(nextUi);
+          } else {
+            setUserUiPrefs({});
+          }
+        },
+        () => {}
+      );
+
+      subscribeProducts(productsLimitRef.current, markReady);
+      subscribeWasteEvents(activeProfile, wasteLimitRef.current);
+
+      activeUnsubsRef.current.deliveries = onSnapshot(
+        query(collection(db, 'stores', STORE_ID, 'deliveries'), orderBy('date', 'asc'), limit(OPS_PAGE_SIZE)),
+        { includeMetadataChanges: true },
+        (delSnap) => {
+          recordSnapshotMeta('deliveries', delSnap.metadata.hasPendingWrites, delSnap.metadata.fromCache);
+          setDeliveries(
+            delSnap.docs.map((ds) => {
               const x = ds.data();
               return {
                 id: ds.id,
-                name: String(x.name || ''),
-                zone: String(x.zone || ''),
-                temperature: String(x.temperature || ''),
-                sizes: Array.isArray(x.sizes) ? x.sizes.map(String) : [],
-                types: Array.isArray(x.types) ? x.types.map(String) : [],
+                supplier: String(x.supplier || ''),
+                lines: Array.isArray(x.lines) ? x.lines.map(String) : [],
+                checked_by: String(x.checked_by || ''),
+                status: (x.status as Delivery['status']) || 'pending',
+                date: String(x.date || ''),
                 store_id: STORE_ID,
-                order: Number(x.order ?? 0),
-                updatedAt: timestampToISO(x.updatedAt),
               };
             })
-      );
-      setMissions(
-        missionSnap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            name: String(x.name || ''),
-            description: String(x.description || ''),
-            order: Number(x.order ?? 0),
-            store_id: STORE_ID,
-            updatedAt: timestampToISO(x.updatedAt),
-          };
-        })
-      );
-      setPlanogramCells(
-        cellSnap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            fridge_id: String(x.fridge_id || ''),
-            row: String(x.row || ''),
-            col: String(x.col || ''),
-            product_id: typeof x.product_id === 'string' && x.product_id ? x.product_id : null,
-            store_id: STORE_ID,
-            updatedAt: timestampToISO(x.updatedAt),
-          };
-        })
+          );
+        },
+        () => {}
       );
 
-      if (prefSnap && prefSnap.exists()) {
-        const pd = prefSnap.data();
-        setPreferredCalendarId(typeof pd.calendarId === 'string' ? pd.calendarId : null);
-      }
-
-      setProducts(prodSnap.docs.map(mapProductDoc));
-      productsCursorRef.current = prodSnap.docs[prodSnap.docs.length - 1] || null;
-      setHasMoreProducts(prodSnap.docs.length === PRODUCTS_PAGE_SIZE);
-
-      setWasteEvents(wasteSnap.docs.map(mapWasteEventDoc));
-      wasteCursorRef.current = wasteSnap.docs[wasteSnap.docs.length - 1] || null;
-      setHasMoreWasteEvents(wasteSnap.docs.length === EVENTS_PAGE_SIZE);
-
-      setDeliveries(
-        delSnap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            supplier: String(x.supplier || ''),
-            lines: Array.isArray(x.lines) ? x.lines.map(String) : [],
-            checked_by: String(x.checked_by || ''),
-            status: (x.status as Delivery['status']) || 'pending',
-            date: String(x.date || ''),
-            store_id: STORE_ID,
-          };
-        })
+      activeUnsubsRef.current.orders = onSnapshot(
+        query(collection(db, 'stores', STORE_ID, 'order_drafts'), orderBy('date', 'asc'), limit(OPS_PAGE_SIZE)),
+        { includeMetadataChanges: true },
+        (ordSnap) => {
+          recordSnapshotMeta('orders', ordSnap.metadata.hasPendingWrites, ordSnap.metadata.fromCache);
+          setOrderDrafts(
+            ordSnap.docs.map((ds) => {
+              const x = ds.data();
+              return {
+                id: ds.id,
+                supplier: String(x.supplier || ''),
+                lines: Array.isArray(x.lines) ? x.lines.map(String) : [],
+                status: (x.status as OrderDraft['status']) || 'draft',
+                date: String(x.date || ''),
+                store_id: STORE_ID,
+              };
+            })
+          );
+        },
+        () => {}
       );
 
-      setOrderDrafts(
-        ordSnap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            supplier: String(x.supplier || ''),
-            lines: Array.isArray(x.lines) ? x.lines.map(String) : [],
-            status: (x.status as OrderDraft['status']) || 'draft',
-            date: String(x.date || ''),
-            store_id: STORE_ID,
-          };
-        })
+      activeUnsubsRef.current.handovers = onSnapshot(
+        query(collection(db, 'stores', STORE_ID, 'handover_notes'), ...handoverConstraints),
+        { includeMetadataChanges: true },
+        (handoverSnap) => {
+          recordSnapshotMeta('handovers', handoverSnap.metadata.hasPendingWrites, handoverSnap.metadata.fromCache);
+          setHandoverNotes(
+            handoverSnap.docs.map((ds) => {
+              const x = ds.data();
+              return {
+                id: ds.id,
+                shift: String(x.shift || 'Morning Shift'),
+                text: String(x.text || ''),
+                open_tasks: Array.isArray(x.open_tasks) ? x.open_tasks.map(String) : [],
+                who: String(x.who || ''),
+                who_uid: String(x.who_uid || ''),
+                when: timestampToISO(x.when),
+                store_id: STORE_ID,
+              };
+            })
+          );
+        },
+        () => {}
       );
 
-      // Clear lazily loaded slices so they re-fetch when visited
+      // Clear lazily loaded slices until visited
       setProductEvents([]);
       setMilestones([]);
-      setHandoverNotes([]);
       setSeasonPlans([]);
       if (isStaff) {
         setTeamProfiles([activeProfile]);
@@ -656,67 +845,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTeamProfiles([activeProfile]);
         setTeamInvites([]);
       }
+    },
+    [recordSnapshotMeta, subscribeProducts, subscribeWasteEvents, teardownLiveListeners]
+  );
 
-      setDataStatus('ready');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load store records.';
-      setDataError(msg);
-      setDataStatus('error');
-    }
-  }, []);
-
-  // Lazy loaders for screen-specific collections
+  // Lazy live listeners for screen-specific collections
   const ensureProductEventsLoaded = useCallback(async () => {
     if (demoMode || !profile || !firebaseUser || loadedSectionsRef.current.productEvents) return;
     loadedSectionsRef.current.productEvents = true;
-    try {
-      const isStaff = profile.role === 'staff';
-      const constraints: QueryConstraint[] = isStaff
-        ? [where('who_uid', '==', profile.id), orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)]
-        : [orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)];
-      const snap = await getDocs(query(collection(db, 'stores', STORE_ID, 'product_events'), ...constraints));
-      setProductEvents(snap.docs.map(mapProductEventDoc));
-      productEventsCursorRef.current = snap.docs[snap.docs.length - 1] || null;
-      setHasMoreProductEvents(snap.docs.length === EVENTS_PAGE_SIZE);
-    } catch {
-      loadedSectionsRef.current.productEvents = false;
-    }
-  }, [demoMode, firebaseUser, profile]);
+    subscribeProductEvents(profile, productEventsLimitRef.current);
+  }, [demoMode, firebaseUser, profile, subscribeProductEvents]);
 
   const ensureMilestonesLoaded = useCallback(async () => {
     if (demoMode || !profile || !firebaseUser || loadedSectionsRef.current.milestones) return;
     loadedSectionsRef.current.milestones = true;
-    try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'stores', STORE_ID, 'milestones'),
-          orderBy('order', 'asc'),
-          orderBy(documentId(), 'asc'),
-          limit(MILESTONES_PAGE_SIZE)
-        )
-      );
-      setMilestones(
-        snap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            mission: String(x.mission || ''),
-            mission_id: typeof x.mission_id === 'string' ? x.mission_id : undefined,
-            title: String(x.title || ''),
-            status: (x.status as MilestoneStatus) || 'waiting',
-            completed: Number(x.completed ?? 0),
-            total: Math.max(1, Number(x.total ?? 1)),
-            notes: String(x.notes || ''),
-            order: Number(x.order ?? 0),
-            store_id: STORE_ID,
-            updatedAt: timestampToISO(x.updatedAt),
-          };
-        })
-      );
-    } catch {
-      loadedSectionsRef.current.milestones = false;
-    }
-  }, [demoMode, firebaseUser, profile]);
+    activeUnsubsRef.current.milestones?.();
+    activeUnsubsRef.current.milestones = onSnapshot(
+      query(
+        collection(db, 'stores', STORE_ID, 'milestones'),
+        orderBy('order', 'asc'),
+        orderBy(documentId(), 'asc'),
+        limit(MILESTONES_PAGE_SIZE)
+      ),
+      { includeMetadataChanges: true },
+      (snap) => {
+        recordSnapshotMeta('milestones', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+        setMilestones(
+          snap.docs.map((ds) => {
+            const x = ds.data();
+            return {
+              id: ds.id,
+              mission: String(x.mission || ''),
+              title: String(x.title || ''),
+              status: (x.status as MilestoneStatus) || 'waiting',
+              completed: Number(x.completed ?? 0),
+              total: Math.max(1, Number(x.total ?? 1)),
+              notes: String(x.notes || ''),
+              order: Number(x.order ?? 0),
+              store_id: STORE_ID,
+              updatedAt: timestampToISO(x.updatedAt),
+            };
+          })
+        );
+      },
+      () => {
+        loadedSectionsRef.current.milestones = false;
+      }
+    );
+  }, [demoMode, firebaseUser, profile, recordSnapshotMeta]);
 
   const ensureTeamLoaded = useCallback(async () => {
     if (demoMode || !profile || !firebaseUser || loadedSectionsRef.current.team) return;
@@ -727,39 +903,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     loadedSectionsRef.current.team = true;
-    try {
-      const [profSnap, invSnap] = await Promise.all([
-        getDocs(query(collection(db, 'stores', STORE_ID, 'profiles'), limit(50))),
-        getDocs(
-          query(
-            collection(db, 'stores', STORE_ID, 'team_invites'),
-            orderBy('createdAt', 'desc'),
-            orderBy(documentId(), 'desc'),
-            limit(INVITES_PAGE_SIZE)
-          )
-        ),
-      ]);
-      setTeamProfiles(
-        profSnap.docs.map((ds) => {
-          const x = ds.data();
-          return {
-            id: ds.id,
-            name: String(x.name || ''),
-            email: String(x.email || ''),
-            contact: String(x.contact || ''),
-            role: (x.role as UserRole) || 'staff',
-            store_id: STORE_ID,
-            last_active: timestampToISO(x.last_active),
-          };
-        })
-      );
-      setTeamInvites(invSnap.docs.map(mapInviteDoc));
-      invitesCursorRef.current = invSnap.docs[invSnap.docs.length - 1] || null;
-      setHasMoreTeamInvites(invSnap.docs.length === INVITES_PAGE_SIZE);
-    } catch {
-      loadedSectionsRef.current.team = false;
-    }
-  }, [demoMode, firebaseUser, profile]);
+    activeUnsubsRef.current.teamProfiles?.();
+    activeUnsubsRef.current.teamProfiles = onSnapshot(
+      query(collection(db, 'stores', STORE_ID, 'profiles'), limit(50)),
+      { includeMetadataChanges: true },
+      (profSnap) => {
+        recordSnapshotMeta('teamProfiles', profSnap.metadata.hasPendingWrites, profSnap.metadata.fromCache);
+        setTeamProfiles(
+          profSnap.docs.map((ds) => {
+            const x = ds.data();
+            return {
+              id: ds.id,
+              name: String(x.name || ''),
+              email: String(x.email || ''),
+              contact: String(x.contact || ''),
+              role: (x.role as UserRole) || 'staff',
+              store_id: STORE_ID,
+              last_active: timestampToISO(x.last_active),
+            };
+          })
+        );
+      },
+      () => {
+        loadedSectionsRef.current.team = false;
+      }
+    );
+    subscribeTeamInvites(invitesLimitRef.current);
+  }, [demoMode, firebaseUser, profile, recordSnapshotMeta, subscribeTeamInvites]);
 
   // Trigger lazy loading when switching screens or opening a product sheet
   useEffect(() => {
@@ -784,125 +954,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     selectedProductId,
   ]);
 
-  // Cursor pagination loaders
+  // Reactive pagination expanders (keeps every loaded item live-synced)
   const loadMoreProducts = useCallback(async () => {
-    if (demoMode || !firebaseUser || !productsCursorRef.current || loadingMoreProducts) return;
+    if (demoMode || !firebaseUser || loadingMoreProducts) return;
     setLoadingMoreProducts(true);
-    try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'stores', STORE_ID, 'products'),
-          orderBy('expiry_date', 'asc'),
-          orderBy(documentId(), 'asc'),
-          startAfter(productsCursorRef.current),
-          limit(PRODUCTS_PAGE_SIZE)
-        )
-      );
-      const next = snap.docs.map(mapProductDoc);
-      setProducts((prev) => {
-        const seen = new Set(prev.map((p) => p.id));
-        return [...prev, ...next.filter((p) => !seen.has(p.id))];
-      });
-      productsCursorRef.current = snap.docs[snap.docs.length - 1] || null;
-      setHasMoreProducts(snap.docs.length === PRODUCTS_PAGE_SIZE);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not load more products.', 'error');
-    } finally {
-      setLoadingMoreProducts(false);
-    }
-  }, [demoMode, firebaseUser, loadingMoreProducts, notify]);
+    productsLimitRef.current += PRODUCTS_PAGE_SIZE;
+    subscribeProducts(productsLimitRef.current);
+  }, [demoMode, firebaseUser, loadingMoreProducts, subscribeProducts]);
 
   const loadMoreWasteEvents = useCallback(async () => {
-    if (demoMode || !profile || !firebaseUser || !wasteCursorRef.current || loadingMoreWasteEvents) return;
+    if (demoMode || !profile || !firebaseUser || loadingMoreWasteEvents) return;
     setLoadingMoreWasteEvents(true);
-    try {
-      const isStaff = profile.role === 'staff';
-      const constraints: QueryConstraint[] = isStaff
-        ? [
-            where('who_uid', '==', profile.id),
-            orderBy('when', 'desc'),
-            orderBy(documentId(), 'desc'),
-            startAfter(wasteCursorRef.current),
-            limit(EVENTS_PAGE_SIZE),
-          ]
-        : [
-            orderBy('when', 'desc'),
-            orderBy(documentId(), 'desc'),
-            startAfter(wasteCursorRef.current),
-            limit(EVENTS_PAGE_SIZE),
-          ];
-      const snap = await getDocs(query(collection(db, 'stores', STORE_ID, 'waste_events'), ...constraints));
-      const next = snap.docs.map(mapWasteEventDoc);
-      setWasteEvents((prev) => {
-        const seen = new Set(prev.map((w) => w.id));
-        return [...prev, ...next.filter((w) => !seen.has(w.id))];
-      });
-      wasteCursorRef.current = snap.docs[snap.docs.length - 1] || null;
-      setHasMoreWasteEvents(snap.docs.length === EVENTS_PAGE_SIZE);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not load more waste entries.', 'error');
-    } finally {
-      setLoadingMoreWasteEvents(false);
-    }
-  }, [demoMode, firebaseUser, loadingMoreWasteEvents, notify, profile]);
+    wasteLimitRef.current += EVENTS_PAGE_SIZE;
+    subscribeWasteEvents(profile, wasteLimitRef.current);
+  }, [demoMode, firebaseUser, loadingMoreWasteEvents, profile, subscribeWasteEvents]);
 
   const loadMoreProductEvents = useCallback(async () => {
-    if (demoMode || !profile || !firebaseUser || !productEventsCursorRef.current) return;
-    try {
-      const isStaff = profile.role === 'staff';
-      const constraints: QueryConstraint[] = isStaff
-        ? [
-            where('who_uid', '==', profile.id),
-            orderBy('when', 'desc'),
-            orderBy(documentId(), 'desc'),
-            startAfter(productEventsCursorRef.current),
-            limit(EVENTS_PAGE_SIZE),
-          ]
-        : [
-            orderBy('when', 'desc'),
-            orderBy(documentId(), 'desc'),
-            startAfter(productEventsCursorRef.current),
-            limit(EVENTS_PAGE_SIZE),
-          ];
-      const snap = await getDocs(query(collection(db, 'stores', STORE_ID, 'product_events'), ...constraints));
-      const next = snap.docs.map(mapProductEventDoc);
-      setProductEvents((prev) => {
-        const seen = new Set(prev.map((e) => e.id));
-        return [...prev, ...next.filter((e) => !seen.has(e.id))];
-      });
-      productEventsCursorRef.current = snap.docs[snap.docs.length - 1] || null;
-      setHasMoreProductEvents(snap.docs.length === EVENTS_PAGE_SIZE);
-    } catch {
-      // silent fallback
-    }
-  }, [demoMode, firebaseUser, profile]);
+    if (demoMode || !profile || !firebaseUser) return;
+    productEventsLimitRef.current += EVENTS_PAGE_SIZE;
+    subscribeProductEvents(profile, productEventsLimitRef.current);
+  }, [demoMode, firebaseUser, profile, subscribeProductEvents]);
 
   const loadMoreTeamInvites = useCallback(async () => {
-    if (demoMode || !firebaseUser || !invitesCursorRef.current || loadingMoreTeamInvites) return;
+    if (demoMode || !firebaseUser || loadingMoreTeamInvites) return;
     setLoadingMoreTeamInvites(true);
-    try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'stores', STORE_ID, 'team_invites'),
-          orderBy('createdAt', 'desc'),
-          orderBy(documentId(), 'desc'),
-          startAfter(invitesCursorRef.current),
-          limit(INVITES_PAGE_SIZE)
-        )
-      );
-      const next = snap.docs.map(mapInviteDoc);
-      setTeamInvites((prev) => {
-        const seen = new Set(prev.map((i) => i.id));
-        return [...prev, ...next.filter((i) => !seen.has(i.id))];
-      });
-      invitesCursorRef.current = snap.docs[snap.docs.length - 1] || null;
-      setHasMoreTeamInvites(snap.docs.length === INVITES_PAGE_SIZE);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not load more invites.', 'error');
-    } finally {
-      setLoadingMoreTeamInvites(false);
-    }
-  }, [demoMode, firebaseUser, loadingMoreTeamInvites, notify]);
+    invitesLimitRef.current += INVITES_PAGE_SIZE;
+    subscribeTeamInvites(invitesLimitRef.current);
+  }, [demoMode, firebaseUser, loadingMoreTeamInvites, subscribeTeamInvites]);
 
   const bootstrapOwnerIfNeeded = useCallback(async (user: User): Promise<Profile> => {
     const storeRef = doc(db, 'stores', STORE_ID);
@@ -999,9 +1077,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setFirebaseUser(user);
       setAuthError(null);
       if (!user) {
-        // Clear any in-memory Google Workspace OAuth token on sign-out
+        // Clear any in-memory Google Workspace OAuth token and live listeners on sign-out
+        teardownLiveListeners();
         clearWorkspaceToken();
         setPreferredCalendarId(null);
+        setUserUiPrefs({});
         if (savedDemoRole && ['owner', 'manager', 'staff'].includes(savedDemoRole)) {
           loadDemoData(savedDemoRole);
         } else {
@@ -1072,7 +1152,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsub;
-  }, [bootstrapOwnerIfNeeded, clearWorkspaceToken, loadDemoData, loadStoreCollections]);
+  }, [bootstrapOwnerIfNeeded, clearWorkspaceToken, loadDemoData, loadStoreCollections, teardownLiveListeners]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -1083,7 +1163,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applyAccessToken(cred.accessToken);
       }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in was cancelled.');
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this preview domain';
+        setAuthError(
+          `Google Sign-In is not yet authorized for ${host} in Firebase Authentication, or use Explore Demo Mode (local) below.`
+        );
+      } else if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+        setAuthError(
+          'Sign-in popup was blocked by the preview frame. Open this preview in a new browser tab or use Explore Demo Mode (local).'
+        );
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Google sign-in was cancelled.');
+      }
     }
   }, [applyAccessToken]);
 
@@ -1211,17 +1303,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const exitDemoMode = useCallback(() => {
+    teardownLiveListeners();
     setDemoMode(false);
     setProfile(null);
+    setUserUiPrefs({});
     clearWorkspaceToken();
     try {
       sessionStorage.removeItem(DEMO_STORAGE_KEY);
     } catch {
       // ignore
     }
-  }, [clearWorkspaceToken]);
+  }, [clearWorkspaceToken, teardownLiveListeners]);
 
   const signOutUser = useCallback(async () => {
+    teardownLiveListeners();
     clearWorkspaceToken();
     setWorkspaceOpen(false);
     if (demoMode) {
@@ -1231,6 +1326,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await firebaseSignOut(auth);
     setProfile(null);
     setStore(null);
+    setUserUiPrefs({});
     setProducts([]);
     setProductEvents([]);
     setWasteEvents([]);
@@ -1239,7 +1335,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTeamInvites([]);
     setNeedsInvite(false);
     setActiveScreen('today');
-  }, [clearWorkspaceToken, demoMode, exitDemoMode]);
+  }, [clearWorkspaceToken, demoMode, exitDemoMode, teardownLiveListeners]);
 
   const reloadAllData = useCallback(async () => {
     if (demoMode) {
@@ -1268,6 +1364,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const openScanner = useCallback((mode: ScanModalMode = 'lookup', deliveryId: string | null = null) => {
+    setScanMode(mode);
+    setPreselectedDeliveryId(deliveryId);
+    setScanOpen(true);
+  }, []);
+
+  const openReducedTags = useCallback((productIds: string[] = []) => {
+    setReducedTagsInitialIds(productIds);
+    setReducedTagsOpen(true);
+  }, []);
+
   const openProduct = useCallback((productId: string, mode: 'view' | 'merge' = 'view') => {
     setSelectedProductId(productId);
     setSelectedProductMode(mode);
@@ -1291,9 +1398,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (rawBarcode: string) => {
       const code = rawBarcode.trim();
       if (!code) return;
-      playTone('scan', settingsRef.current.sound);
-      setScanOpen(false);
       const match = products.find((p) => p.barcode && p.barcode === code);
+      playTone(match ? 'scan-match' : 'scan-new', settingsRef.current.sound);
+      setScanOpen(false);
       if (match) {
         openProduct(match.id, 'merge');
         notify(`Found "${match.name}" — choose Merge or Add new.`, 'neutral');
@@ -1391,7 +1498,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (id: string, patch: Partial<Product>, reason = 'Updated product details') => {
       const existing = products.find((p) => p.id === id);
       if (!existing) return;
-      const merged: Product = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      const caps = getRoleCapabilities(profile?.role);
+      const filteredPatch: Partial<Product> = caps.canEditProductPrice
+        ? patch
+        : {
+            ...(patch.quantity !== undefined ? { quantity: patch.quantity } : {}),
+            ...(patch.markdown_price !== undefined ? { markdown_price: patch.markdown_price } : {}),
+            ...(patch.marked_down !== undefined ? { marked_down: patch.marked_down } : {}),
+            ...(patch.expiry_date !== undefined ? { expiry_date: patch.expiry_date } : {}),
+            ...(patch.photo_url !== undefined ? { photo_url: patch.photo_url } : {}),
+            ...(patch.planogram_fridge !== undefined ? { planogram_fridge: patch.planogram_fridge } : {}),
+            ...(patch.planogram_row !== undefined ? { planogram_row: patch.planogram_row } : {}),
+            ...(patch.planogram_col !== undefined ? { planogram_col: patch.planogram_col } : {}),
+          };
+      const merged: Product = { ...existing, ...filteredPatch, updatedAt: new Date().toISOString() };
       const evtId = makeId('evt');
       const who = profile?.name || 'Team Member';
       const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
@@ -1412,26 +1532,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setProductEvents((prev) => [evt, ...prev]);
 
       if (!demoMode && firebaseUser) {
-        const isPriv = profile?.role === 'owner' || profile?.role === 'manager';
         const safePatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
         // Staff-safe floor operational fields
-        if (patch.quantity !== undefined) safePatch.quantity = Math.max(0, Number(patch.quantity));
-        if (patch.markdown_price !== undefined) safePatch.markdown_price = Math.max(0, Number(patch.markdown_price));
-        if (patch.marked_down !== undefined) safePatch.marked_down = Boolean(patch.marked_down);
-        if (patch.expiry_date !== undefined) safePatch.expiry_date = String(patch.expiry_date).slice(0, 32);
-        if (patch.photo_url !== undefined) safePatch.photo_url = String(patch.photo_url).slice(0, MAX_INLINE_PHOTO_LEN);
-        if (patch.planogram_fridge !== undefined) safePatch.planogram_fridge = String(patch.planogram_fridge).slice(0, 64);
-        if (patch.planogram_row !== undefined) safePatch.planogram_row = String(patch.planogram_row).slice(0, 64);
-        if (patch.planogram_col !== undefined) safePatch.planogram_col = String(patch.planogram_col).slice(0, 64);
+        if (filteredPatch.quantity !== undefined) safePatch.quantity = Math.max(0, Number(filteredPatch.quantity));
+        if (filteredPatch.markdown_price !== undefined) safePatch.markdown_price = Math.max(0, Number(filteredPatch.markdown_price));
+        if (filteredPatch.marked_down !== undefined) safePatch.marked_down = Boolean(filteredPatch.marked_down);
+        if (filteredPatch.expiry_date !== undefined) safePatch.expiry_date = String(filteredPatch.expiry_date).slice(0, 32);
+        if (filteredPatch.photo_url !== undefined) safePatch.photo_url = String(filteredPatch.photo_url).slice(0, MAX_INLINE_PHOTO_LEN);
+        if (filteredPatch.planogram_fridge !== undefined) safePatch.planogram_fridge = String(filteredPatch.planogram_fridge).slice(0, 64);
+        if (filteredPatch.planogram_row !== undefined) safePatch.planogram_row = String(filteredPatch.planogram_row).slice(0, 64);
+        if (filteredPatch.planogram_col !== undefined) safePatch.planogram_col = String(filteredPatch.planogram_col).slice(0, 64);
         // Owner / manager fields
-        if (isPriv) {
-          if (patch.name !== undefined) safePatch.name = String(patch.name).slice(0, 160);
-          if (patch.size !== undefined) safePatch.size = String(patch.size).slice(0, 64);
-          if (patch.category !== undefined) safePatch.category = String(patch.category).slice(0, 80);
-          if (patch.barcode !== undefined) safePatch.barcode = String(patch.barcode).slice(0, 64);
-          if (patch.supplier !== undefined) safePatch.supplier = String(patch.supplier).slice(0, 120);
-          if (patch.price !== undefined) safePatch.price = Math.max(0, Number(patch.price));
-          if (patch.low_stock_threshold !== undefined) safePatch.low_stock_threshold = Math.max(0, Number(patch.low_stock_threshold));
+        if (caps.canEditProductPrice) {
+          if (filteredPatch.name !== undefined) safePatch.name = String(filteredPatch.name).slice(0, 160);
+          if (filteredPatch.size !== undefined) safePatch.size = String(filteredPatch.size).slice(0, 64);
+          if (filteredPatch.category !== undefined) safePatch.category = String(filteredPatch.category).slice(0, 80);
+          if (filteredPatch.barcode !== undefined) safePatch.barcode = String(filteredPatch.barcode).slice(0, 64);
+          if (filteredPatch.supplier !== undefined) safePatch.supplier = String(filteredPatch.supplier).slice(0, 120);
+          if (filteredPatch.price !== undefined) safePatch.price = Math.max(0, Number(filteredPatch.price));
+          if (filteredPatch.low_stock_threshold !== undefined) safePatch.low_stock_threshold = Math.max(0, Number(filteredPatch.low_stock_threshold));
         }
 
         const batch = writeBatch(db);
@@ -1544,6 +1663,84 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [demoMode, firebaseUser, notify, products, profile]
   );
 
+  const bulkMarkdownProducts = useCallback(
+    async (items: { id: string; markdownPrice: number }[]) => {
+      if (items.length === 0) return;
+      const who = profile?.name || 'Team Member';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const nowIso = new Date().toISOString();
+      const batch = !demoMode && firebaseUser ? writeBatch(db) : null;
+      const eventsToAdd: ProductEvent[] = [];
+      const priceMap = new Map<string, number>();
+
+      items.slice(0, 100).forEach((entry) => {
+        const existing = products.find((p) => p.id === entry.id);
+        if (!existing) return;
+        const clamped = Math.max(0, Math.min(existing.price, Number(entry.markdownPrice.toFixed(2))));
+        priceMap.set(existing.id, clamped);
+        const evtId = makeId('evt');
+        const reason = `Marked down from R ${existing.price.toFixed(2)} to R ${clamped.toFixed(2)} (batch tag print)`;
+        const savings = Number(((existing.price - clamped) * existing.quantity).toFixed(2));
+        eventsToAdd.push({
+          id: evtId,
+          product_id: existing.id,
+          product_name: existing.name,
+          type: 'markdown',
+          qty: existing.quantity,
+          value: savings,
+          reason,
+          who,
+          who_uid: whoUid,
+          when: nowIso,
+          store_id: STORE_ID,
+        });
+        if (batch && firebaseUser) {
+          batch.update(doc(db, 'stores', STORE_ID, 'products', existing.id), {
+            marked_down: true,
+            markdown_price: clamped,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'stores', STORE_ID, 'product_events', evtId), {
+            id: evtId,
+            product_id: existing.id,
+            product_name: existing.name.slice(0, 160),
+            type: 'markdown',
+            qty: Math.max(0, existing.quantity),
+            value: Math.max(0, savings),
+            reason: reason.slice(0, 240),
+            who: who.slice(0, 120),
+            who_uid: firebaseUser.uid,
+            when: serverTimestamp(),
+            store_id: STORE_ID,
+          });
+        }
+      });
+
+      if (priceMap.size === 0) return;
+
+      setProducts((prev) =>
+        prev.map((p) => {
+          const nextMd = priceMap.get(p.id);
+          return nextMd !== undefined
+            ? { ...p, marked_down: true, markdown_price: nextMd, updatedAt: nowIso }
+            : p;
+        })
+      );
+      setProductEvents((prev) => [...eventsToAdd, ...prev]);
+
+      if (batch) {
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/products`);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify(`Saved markdown pricing on ${priceMap.size} batch${priceMap.size === 1 ? '' : 'es'}.`, 'success');
+    },
+    [demoMode, firebaseUser, notify, products, profile]
+  );
+
   const binProduct = useCallback(
     async (id: string, qty: number, reason: WasteReason) => {
       const existing = products.find((p) => p.id === id);
@@ -1639,6 +1836,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProduct = useCallback(
     async (id: string) => {
+      if (!getRoleCapabilities(profile?.role).canDeleteProduct) {
+        notify('Only managers and owners can delete product lines.', 'error');
+        return;
+      }
       const existing = products.find((p) => p.id === id);
       if (!existing) return;
       setProducts((prev) => prev.filter((p) => p.id !== id));
@@ -1653,7 +1854,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       closeProduct();
       notify(`Removed "${existing.name}".`, 'neutral');
     },
-    [closeProduct, demoMode, firebaseUser, notify, products]
+    [closeProduct, demoMode, firebaseUser, notify, products, profile?.role]
   );
 
   // Atomic single-batch shelf swap + audit events
@@ -1671,23 +1872,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       const who = profile?.name || 'Team Member';
       const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
-      const targetCellId = `${fridgeId}__${row}__${col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-
-      setPlanogramCells((prev) => prev.map((cell) => {
-        if (occupant && cell.fridge_id === fridgeId && cell.row === row && cell.col === col) {
-          return { ...cell, product_id: productId, updatedAt: nowIso };
-        }
-        if (cell.fridge_id === fridgeId && cell.row === row && cell.col === col) {
-          return { ...cell, product_id: productId, updatedAt: nowIso };
-        }
-        if (occupant && cell.product_id === occupant.id) {
-          return { ...cell, product_id: null, updatedAt: nowIso };
-        }
-        if (cell.product_id === productId) {
-          return { ...cell, product_id: null, updatedAt: nowIso };
-        }
-        return cell;
-      }));
 
       setProducts((prev) =>
         prev.map((p) => {
@@ -1703,18 +1887,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (!demoMode && firebaseUser) {
         const batch = writeBatch(db);
-        if (target.planogram_fridge && target.planogram_row && target.planogram_col) {
-          const sourceCellId = `${target.planogram_fridge}__${target.planogram_row}__${target.planogram_col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-          batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', sourceCellId), {
-            id: sourceCellId,
-            fridge_id: target.planogram_fridge,
-            row: target.planogram_row,
-            col: target.planogram_col,
-            product_id: occupant?.id || null,
-            store_id: STORE_ID,
-            updatedAt: serverTimestamp(),
-          });
-        }
         if (occupant) {
           batch.update(doc(db, 'stores', STORE_ID, 'products', occupant.id), {
             planogram_fridge: '',
@@ -1741,15 +1913,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           planogram_fridge: fridgeId.slice(0, 64),
           planogram_row: row.slice(0, 64),
           planogram_col: col.slice(0, 64),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', targetCellId), {
-          id: targetCellId,
-          fridge_id: fridgeId,
-          row,
-          col,
-          product_id: productId,
-          store_id: STORE_ID,
           updatedAt: serverTimestamp(),
         });
         const evtId = makeId('evt');
@@ -1781,26 +1944,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const removePlanogramCell = useCallback(
     async (productId: string) => {
-      const product = products.find((p) => p.id === productId);
-      if (product?.planogram_fridge && product.planogram_row && product.planogram_col) {
-        const cellId = `${product.planogram_fridge}__${product.planogram_row}__${product.planogram_col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-        setPlanogramCells((prev) => prev.map((cell) =>
-          cell.id === cellId ? { ...cell, product_id: null, updatedAt: new Date().toISOString() } : cell
-        ));
-        if (!demoMode && firebaseUser) {
-          await updateDoc(doc(db, 'stores', STORE_ID, 'planogram_cells', cellId), {
-            product_id: null,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
       await updateProduct(
         productId,
         { planogram_fridge: '', planogram_row: '', planogram_col: '' },
         'Removed product from fridge slot'
       );
     },
-    [demoMode, firebaseUser, products, updateProduct]
+    [updateProduct]
   );
 
   const updateMilestone = useCallback(
@@ -1857,6 +2007,223 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [demoMode, firebaseUser, notify, profile?.name]
   );
 
+  const receiveDeliveryBatch = useCallback(
+    async (input: {
+      deliveryId?: string | null;
+      supplier: string;
+      date: string;
+      lines: DeliveryReceiveLine[];
+    }) => {
+      const validLines = input.lines.filter((l) => l.qtyReceived > 0).slice(0, 80);
+      if (validLines.length === 0) return;
+
+      const who = profile?.name || 'Team Member';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const supplierClean = (input.supplier.trim() || 'Supplier Drop').slice(0, 120);
+      const nowIso = new Date().toISOString();
+      const batch = !demoMode && firebaseUser ? writeBatch(db) : null;
+
+      const updatedProductsMap = new Map<string, { qty: number; expiry: string }>();
+      const createdProducts: Product[] = [];
+      const createdEvents: ProductEvent[] = [];
+
+      validLines.forEach((line) => {
+        const matched = line.productId
+          ? products.find((p) => p.id === line.productId)
+          : products.find((p) => p.barcode && line.barcode && p.barcode === line.barcode);
+
+        if (matched) {
+          const prevAdded = updatedProductsMap.get(matched.id);
+          const baseQty = prevAdded ? prevAdded.qty : matched.quantity;
+          const baseExpiry = prevAdded ? prevAdded.expiry : matched.expiry_date;
+          const nextQty = Math.min(100000, baseQty + Math.max(0, Math.round(line.qtyReceived)));
+          const nextExpiry =
+            line.expiryDate && (!baseExpiry || line.expiryDate < baseExpiry)
+              ? line.expiryDate
+              : baseExpiry;
+          updatedProductsMap.set(matched.id, { qty: nextQty, expiry: nextExpiry });
+
+          const evtId = makeId('evt');
+          const reason = `Received +${line.qtyReceived} units from ${supplierClean}`;
+          createdEvents.push({
+            id: evtId,
+            product_id: matched.id,
+            product_name: matched.name,
+            type: 'edit',
+            qty: line.qtyReceived,
+            value: Number((line.qtyReceived * matched.price).toFixed(2)),
+            reason,
+            who,
+            who_uid: whoUid,
+            when: nowIso,
+            store_id: STORE_ID,
+          });
+
+          if (batch && firebaseUser) {
+            batch.update(doc(db, 'stores', STORE_ID, 'products', matched.id), {
+              quantity: nextQty,
+              expiry_date: nextExpiry.slice(0, 32),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'stores', STORE_ID, 'product_events', evtId), {
+              id: evtId,
+              product_id: matched.id,
+              product_name: matched.name.slice(0, 160),
+              type: 'edit',
+              qty: Math.max(0, Math.round(line.qtyReceived)),
+              value: Math.max(0, Number((line.qtyReceived * matched.price).toFixed(2))),
+              reason: reason.slice(0, 240),
+              who: who.slice(0, 120),
+              who_uid: firebaseUser.uid,
+              when: serverTimestamp(),
+              store_id: STORE_ID,
+            });
+          }
+        } else {
+          const newId = makeId('prod');
+          const evtId = makeId('evt');
+          const prodName = (line.name.trim() || `New SKU ${line.barcode}`).slice(0, 160);
+          const safeQty = Math.max(0, Math.min(100000, Math.round(line.qtyReceived)));
+          const safePrice = Math.max(0, Math.min(100000, Number(line.price) || 0));
+          const safeExpiry = (line.expiryDate || input.date).slice(0, 32);
+          const newProduct: Product = {
+            id: newId,
+            name: prodName,
+            size: (line.size || 'Unit').slice(0, 64),
+            category: (line.category || 'Dairy').slice(0, 80),
+            barcode: line.barcode.slice(0, 64),
+            supplier: (line.supplier || supplierClean).slice(0, 120),
+            quantity: safeQty,
+            price: safePrice,
+            low_stock_threshold: 5,
+            marked_down: false,
+            sold_7d: 0,
+            expiry_date: safeExpiry,
+            photo_url: '',
+            store_id: STORE_ID,
+            createdBy: whoUid,
+            updatedAt: nowIso,
+          };
+          createdProducts.push(newProduct);
+
+          const reason = `Received new stock line (+${safeQty}) from ${supplierClean}`;
+          createdEvents.push({
+            id: evtId,
+            product_id: newId,
+            product_name: prodName,
+            type: 'add',
+            qty: safeQty,
+            value: Number((safeQty * safePrice).toFixed(2)),
+            reason,
+            who,
+            who_uid: whoUid,
+            when: nowIso,
+            store_id: STORE_ID,
+          });
+
+          if (batch && firebaseUser) {
+            batch.set(doc(db, 'stores', STORE_ID, 'products', newId), {
+              id: newId,
+              name: prodName,
+              size: newProduct.size,
+              category: newProduct.category,
+              barcode: newProduct.barcode,
+              supplier: newProduct.supplier,
+              quantity: safeQty,
+              price: safePrice,
+              expiry_date: safeExpiry,
+              photo_url: '',
+              low_stock_threshold: 5,
+              marked_down: false,
+              sold_7d: 0,
+              store_id: STORE_ID,
+              createdBy: firebaseUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'stores', STORE_ID, 'product_events', evtId), {
+              id: evtId,
+              product_id: newId,
+              product_name: prodName,
+              type: 'add',
+              qty: safeQty,
+              value: Math.max(0, Number((safeQty * safePrice).toFixed(2))),
+              reason: reason.slice(0, 240),
+              who: who.slice(0, 120),
+              who_uid: firebaseUser.uid,
+              when: serverTimestamp(),
+              store_id: STORE_ID,
+            });
+          }
+        }
+      });
+
+      const lineSummaries = validLines
+        .slice(0, 30)
+        .map((l) => `${l.name || l.barcode} × ${l.qtyReceived} (exp ${l.expiryDate})`.slice(0, 140));
+
+      const targetDeliveryId = input.deliveryId || makeId('del');
+      const existingDelivery = input.deliveryId ? deliveries.find((d) => d.id === input.deliveryId) : undefined;
+
+      setProducts((prev) => [
+        ...createdProducts,
+        ...prev.map((p) => {
+          const upd = updatedProductsMap.get(p.id);
+          return upd ? { ...p, quantity: upd.qty, expiry_date: upd.expiry, updatedAt: nowIso } : p;
+        }),
+      ]);
+      setProductEvents((prev) => [...createdEvents, ...prev]);
+
+      if (existingDelivery) {
+        setDeliveries((prev) =>
+          prev.map((d) =>
+            d.id === targetDeliveryId
+              ? { ...d, status: 'checked', checked_by: who, lines: lineSummaries, date: input.date }
+              : d
+          )
+        );
+        if (batch) {
+          batch.update(doc(db, 'stores', STORE_ID, 'deliveries', targetDeliveryId), {
+            status: 'checked',
+            checked_by: who.slice(0, 120),
+            lines: lineSummaries,
+            date: input.date.slice(0, 32),
+          });
+        }
+      } else {
+        const newDel: Delivery = {
+          id: targetDeliveryId,
+          supplier: supplierClean,
+          lines: lineSummaries,
+          checked_by: who,
+          status: 'checked',
+          date: input.date.slice(0, 32),
+          store_id: STORE_ID,
+        };
+        setDeliveries((prev) => [newDel, ...prev]);
+        if (batch) {
+          batch.set(doc(db, 'stores', STORE_ID, 'deliveries', targetDeliveryId), newDel);
+        }
+      }
+
+      if (batch) {
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/deliveries/${targetDeliveryId}`);
+        }
+      }
+
+      const totalUnits = validLines.reduce((sum, l) => sum + l.qtyReceived, 0);
+      playTone('success', settingsRef.current.sound);
+      notify(
+        `Received ${totalUnits} units across ${validLines.length} line(s) from ${supplierClean}.`,
+        'success'
+      );
+    },
+    [deliveries, demoMode, firebaseUser, notify, products, profile]
+  );
+
   const sendOrderDraft = useCallback(
     async (draftId: string) => {
       setOrderDrafts((prev) =>
@@ -1877,6 +2244,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const createInvite = useCallback(
     async (email: string, role: 'manager' | 'staff'): Promise<TeamInvite> => {
+      if (!getRoleCapabilities(profile?.role).canManageTeamInvites) {
+        throw new Error('Only the store owner can create one-time team invites.');
+      }
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
         throw new Error('Enter a valid staff email address.');
@@ -1930,11 +2300,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notify(`Created one-time code ${code} for ${cleanEmail}.`, 'success');
       return inv;
     },
-    [demoMode, firebaseUser, notify, profile?.id]
+    [demoMode, firebaseUser, notify, profile?.id, profile?.role]
   );
 
+  const addHandoverNote = useCallback(
+    async (input: { shift: string; text: string; open_tasks: string[] }) => {
+      const id = makeId('handover');
+      const who = profile?.name || 'Manager';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const nowISO = new Date().toISOString();
+      const note: HandoverNote = {
+        id,
+        shift: input.shift,
+        text: input.text,
+        open_tasks: input.open_tasks,
+        who,
+        who_uid: whoUid,
+        when: nowISO,
+        store_id: STORE_ID,
+      };
+
+      setHandoverNotes((prev) => [note, ...prev]);
+
+      if (!demoMode && firebaseUser) {
+        try {
+          await setDoc(doc(db, 'stores', STORE_ID, 'handover_notes', id), {
+            id,
+            shift: input.shift.slice(0, 64),
+            text: input.text.slice(0, 1000),
+            open_tasks: input.open_tasks.map((t) => String(t).slice(0, 200)),
+            who: who.slice(0, 120),
+            who_uid: firebaseUser.uid,
+            when: serverTimestamp(),
+            store_id: STORE_ID,
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/handover_notes/${id}`);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify('Logged shift handover note.', 'success');
+    },
+    [demoMode, firebaseUser, notify, profile?.name, profile?.id]
+  );
   const changeMemberRole = useCallback(
     async (uid: string, role: UserRole) => {
+      if (!getRoleCapabilities(profile?.role).canChangeMemberRoles) {
+        notify('Only the store owner can change team roles.', 'error');
+        return;
+      }
       setTeamProfiles((prev) => prev.map((m) => (m.id === uid ? { ...m, role } : m)));
       if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}/profiles/${uid}`;
@@ -1946,11 +2360,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       notify(`Updated member role to ${role}.`, 'success');
     },
-    [demoMode, firebaseUser, notify]
+    [demoMode, firebaseUser, notify, profile?.role]
   );
 
   const removeMember = useCallback(
     async (uid: string) => {
+      if (!getRoleCapabilities(profile?.role).canRemoveMembers) {
+        notify('Only the store owner can remove team members.', 'error');
+        return;
+      }
       setTeamProfiles((prev) => prev.filter((m) => m.id !== uid));
       if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}/profiles/${uid}`;
@@ -1962,16 +2380,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       notify('Removed team member.', 'neutral');
     },
-    [demoMode, firebaseUser, notify]
+    [demoMode, firebaseUser, notify, profile?.role]
+  );
+
+  const updateUiPreferences = useCallback(
+    async (patch: Partial<Pick<AppSettings, 'theme' | 'motion' | 'sound'>>) => {
+      const mergedUi: Pick<AppSettings, 'theme' | 'motion' | 'sound'> = {
+        theme: patch.theme ?? settingsRef.current.theme,
+        motion: patch.motion ?? settingsRef.current.motion,
+        sound: patch.sound ?? settingsRef.current.sound,
+      };
+      setUserUiPrefs(mergedUi);
+      const nextEffective: AppSettings = { ...settingsRef.current, ...mergedUi };
+      settingsRef.current = nextEffective;
+      applyThemeAndMotion(nextEffective);
+
+      if (!demoMode && firebaseUser) {
+        const path = `users/${firebaseUser.uid}/preferences/ui`;
+        try {
+          await setDoc(
+            doc(db, path),
+            {
+              theme: mergedUi.theme,
+              motion: mergedUi.motion,
+              sound: mergedUi.sound,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        }
+      }
+    },
+    [demoMode, firebaseUser]
   );
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
       if (!store) return;
-      const nextSettings: AppSettings = { ...store.settings, ...patch };
+      const caps = getRoleCapabilities(profile?.role);
+      if (!caps.canEditDailyEmailSettings) {
+        notify('Only managers and owners can update store-wide settings.', 'error');
+        return;
+      }
+      const safePatch: Partial<AppSettings> = { ...patch };
+      if (!caps.canManageTelegram) {
+        delete safePatch.telegramCode;
+        delete safePatch.telegramLinked;
+      }
+      const nextSettings: AppSettings = { ...store.settings, ...safePatch };
       setStore({ ...store, settings: nextSettings });
-      applyThemeAndMotion(nextSettings);
-      if (!demoMode && firebaseUser && (profile?.role === 'owner' || profile?.role === 'manager')) {
+      applyThemeAndMotion({ ...nextSettings, ...userUiPrefs });
+      if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}`;
         try {
           await updateDoc(doc(db, path), {
@@ -1983,15 +2444,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [demoMode, firebaseUser, profile?.role, store]
+    [demoMode, firebaseUser, notify, profile?.role, store, userUiPrefs]
   );
 
   const updateCategories = useCallback(
     async (categories: string[]) => {
       if (!store) return;
+      if (!getRoleCapabilities(profile?.role).canEditShopLists) {
+        notify('Only managers and owners can edit shop categories.', 'error');
+        return;
+      }
       const clean = Array.from(new Set(categories.map((c) => c.trim()).filter(Boolean))).slice(0, 40);
       setStore({ ...store, categories: clean });
-      if (!demoMode && firebaseUser && (profile?.role === 'owner' || profile?.role === 'manager')) {
+      if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}`;
         try {
           await updateDoc(doc(db, path), { categories: clean, updatedAt: serverTimestamp() });
@@ -2000,15 +2465,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [demoMode, firebaseUser, profile?.role, store]
+    [demoMode, firebaseUser, notify, profile?.role, store]
   );
 
   const updateSizes = useCallback(
     async (sizes: string[]) => {
       if (!store) return;
+      if (!getRoleCapabilities(profile?.role).canEditShopLists) {
+        notify('Only managers and owners can edit shop sizes.', 'error');
+        return;
+      }
       const clean = Array.from(new Set(sizes.map((s) => s.trim()).filter(Boolean))).slice(0, 40);
       setStore({ ...store, sizes: clean });
-      if (!demoMode && firebaseUser && (profile?.role === 'owner' || profile?.role === 'manager')) {
+      if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}`;
         try {
           await updateDoc(doc(db, path), { sizes: clean, updatedAt: serverTimestamp() });
@@ -2017,10 +2486,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [demoMode, firebaseUser, profile?.role, store]
+    [demoMode, firebaseUser, notify, profile?.role, store]
   );
 
   const seedSampleShopData = useCallback(async () => {
+    if (!getRoleCapabilities(profile?.role).canSeedSampleData) {
+      notify('Only managers and owners can seed sample shop data.', 'error');
+      return;
+    }
     if (demoMode) {
       loadDemoData(profile?.role || 'owner');
       notify('Sample shop catalogue reloaded.', 'success');
@@ -2053,24 +2526,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       buildSampleMilestones().forEach((m) => {
         batch.set(doc(db, 'stores', STORE_ID, 'milestones', m.id), {
           ...m,
-          updatedAt: serverTimestamp(),
-        });
-      });
-      buildSampleMissions().forEach((mission) => {
-        batch.set(doc(db, 'stores', STORE_ID, 'missions', mission.id), {
-          ...mission,
-          updatedAt: serverTimestamp(),
-        });
-      });
-      FRIDGES.forEach((fridge) => {
-        batch.set(doc(db, 'stores', STORE_ID, 'fridges', fridge.id), {
-          ...fridge,
-          updatedAt: serverTimestamp(),
-        });
-      });
-      buildSamplePlanogramCells(buildSampleProducts(firebaseUser.uid)).forEach((cell) => {
-        batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', cell.id), {
-          ...cell,
           updatedAt: serverTimestamp(),
         });
       });
@@ -2143,16 +2598,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureProductEventsLoaded,
       ensureMilestonesLoaded,
       ensureTeamLoaded,
+      syncState,
       store,
+      effectiveSettings,
       products,
       productEvents,
       wasteEvents,
       teamProfiles,
       teamInvites,
       milestones,
-      missions,
-      fridges,
-      planogramCells,
       orderDrafts,
       deliveries,
       handoverNotes,
@@ -2161,6 +2615,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigate,
       scanOpen,
       setScanOpen,
+      scanMode,
+      setScanMode,
+      preselectedDeliveryId,
+      setPreselectedDeliveryId,
+      openScanner,
+      reducedTagsOpen,
+      setReducedTagsOpen,
+      reducedTagsInitialIds,
+      openReducedTags,
       specToolOpen,
       setSpecToolOpen,
       selectedProductId,
@@ -2178,30 +2641,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateProduct,
       mergeProductStock,
       markdownProduct,
+      bulkMarkdownProducts,
       binProduct,
       deleteProduct,
       assignPlanogramCell,
       removePlanogramCell,
       updateMilestone,
       markDeliveryChecked,
+      receiveDeliveryBatch,
       sendOrderDraft,
       createInvite,
       changeMemberRole,
       removeMember,
+      updateUiPreferences,
       updateSettings,
       updateCategories,
       updateSizes,
+      addHandoverNote,
       seedSampleShopData,
     }),
     [
       acceptInviteCode,
       activeScreen,
+      addHandoverNote,
       addPrefill,
       addProduct,
       assignPlanogramCell,
       authError,
       authReady,
       binProduct,
+      bulkMarkdownProducts,
       changeMemberRole,
       clearAddPrefill,
       clearWorkspaceToken,
@@ -2215,6 +2684,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deliveries,
       demoMode,
       dismissToast,
+      effectiveSettings,
       ensureMilestonesLoaded,
       ensureProductEventsLoaded,
       ensureTeamLoaded,
@@ -2239,24 +2709,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       markDeliveryChecked,
       mergeProductStock,
       milestones,
-      missions,
-      fridges,
-      planogramCells,
       navigate,
       needsInvite,
       notify,
       openAddWithPrefill,
       openProduct,
+      openReducedTags,
+      openScanner,
       openWorkspace,
       orderDrafts,
       preferredCalendarId,
+      preselectedDeliveryId,
       productEvents,
       products,
       profile,
+      receiveDeliveryBatch,
+      reducedTagsInitialIds,
+      reducedTagsOpen,
       reloadAllData,
       removeMember,
       removePlanogramCell,
       savePreferredCalendarId,
+      scanMode,
       scanOpen,
       seasonPlans,
       seedSampleShopData,
@@ -2267,6 +2741,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       signOutUser,
       specToolOpen,
       store,
+      syncState,
       teamInvites,
       teamProfiles,
       toasts,
@@ -2275,6 +2750,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateProduct,
       updateSettings,
       updateSizes,
+      updateUiPreferences,
       wasteEvents,
       workspaceOpen,
       workspacePrefill,

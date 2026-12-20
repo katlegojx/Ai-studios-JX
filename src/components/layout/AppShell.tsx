@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { STORE_NAME } from '../../lib/constants';
+import { getRoleCapabilities } from '../../lib/rbac';
 import type { ScreenId } from '../../types';
+import { OfflineBanner, SyncStatusBadge } from '../ui/OfflineIndicator';
+import { PWAInstallButton } from '../ui/PWAInstallButton';
 import { GlobalSearch } from './GlobalSearch';
 
 interface NavItem {
@@ -37,8 +40,9 @@ const MOBILE_PRIMARY: NavItem[] = NAV_ITEMS.slice(0, 4);
 const MOBILE_MORE: NavItem[] = NAV_ITEMS.slice(4);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { activeScreen, navigate, profile, demoMode } = useApp();
+  const { activeScreen, navigate, profile } = useApp();
   const [moreOpen, setMoreOpen] = useState(false);
+  const caps = getRoleCapabilities(profile?.role);
 
   return (
     <div className="min-h-screen flex bg-[#f6f7f5] dark:bg-[#0d1110] text-[#141917] dark:text-[#eff3f1]">
@@ -76,8 +80,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
             {profile?.name || 'Team Member'}
           </div>
-          <div className="text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
-            {STORE_NAME} · {profile?.role || 'staff'}
+          <div className="text-neutral-500 dark:text-neutral-400 mt-0.5 truncate capitalize">
+            {STORE_NAME} · {caps.role}
           </div>
         </div>
       </aside>
@@ -85,26 +89,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
         {/* Compact single-row Top Bar (under 56px mobile) */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 dark:bg-[#121816]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 px-4 lg:px-8 flex items-center gap-4">
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 dark:bg-[#121816]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 px-4 lg:px-8 flex items-center gap-3">
           <span className="lg:hidden font-display text-base font-bold tracking-tight text-neutral-900 dark:text-neutral-100 whitespace-nowrap shrink-0">
             The Merchant
           </span>
 
           <GlobalSearch />
 
-          <div className="hidden sm:flex items-center gap-3 ml-auto shrink-0 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-            <span>{STORE_NAME}</span>
-            {demoMode && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-medium text-amber-700 dark:text-amber-400">Demo</span>
-              </>
-            )}
+          <div className="flex items-center gap-2.5 ml-auto shrink-0 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+            <span className="hidden md:inline">{STORE_NAME}</span>
+            <SyncStatusBadge />
+            <PWAInstallButton compact />
           </div>
         </header>
 
         {/* Scrollable Content */}
         <main className="flex-1 px-4 py-5 lg:px-8 lg:py-7 pb-24 lg:pb-10 max-w-6xl w-full mx-auto">
+          <OfflineBanner />
           {children}
         </main>
       </div>

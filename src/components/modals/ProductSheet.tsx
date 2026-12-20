@@ -3,11 +3,13 @@ import {
   ArrowDownRight,
   GitMerge,
   Plus,
+  Printer,
   Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { FRIDGES, WASTE_REASONS } from '../../lib/constants';
+import { getRoleCapabilities } from '../../lib/rbac';
 import {
   daysLeftFromExpiry,
   expiryTier,
@@ -30,6 +32,7 @@ export function ProductSheet() {
     binProduct,
     deleteProduct,
     openAddWithPrefill,
+    openReducedTags,
     profile,
   } = useApp();
 
@@ -63,7 +66,7 @@ export function ProductSheet() {
 
   const days = daysLeftFromExpiry(product.expiry_date);
   const tier = expiryTier(days);
-  const canDelete = profile?.role === 'owner' || profile?.role === 'manager';
+  const caps = getRoleCapabilities(profile?.role);
   const fridgeObj = FRIDGES.find((f) => f.id === product.planogram_fridge);
 
   async function saveDetails(e: React.FormEvent) {
@@ -75,7 +78,7 @@ export function ProductSheet() {
         product.id,
         {
           quantity: Math.max(0, Number(editQty) || 0),
-          price: Math.max(0, Number(editPrice) || 0),
+          ...(caps.canEditProductPrice ? { price: Math.max(0, Number(editPrice) || 0) } : {}),
           expiry_date: editExpiry || product.expiry_date,
         },
         `Updated stock for "${product.name}"`
@@ -249,11 +252,11 @@ export function ProductSheet() {
                     min="0"
                     step="0.01"
                     value={editPrice}
-                    disabled={!canDelete}
+                    disabled={!caps.canEditProductPrice}
                     onChange={(e) => setEditPrice(e.target.value)}
                     className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-neutral-50 dark:disabled:bg-neutral-900"
                   />
-                  {!canDelete && (
+                  {!caps.canEditProductPrice && (
                     <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
                       Manager or owner access required to edit price.
                     </p>
@@ -278,7 +281,19 @@ export function ProductSheet() {
               >
                 Save changes
               </button>
-              {canDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = product.id;
+                  closeProduct();
+                  openReducedTags([id]);
+                }}
+                className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print reduced-to-clear shelf tag
+              </button>
+              {caps.canDeleteProduct && (
                 <button
                   type="button"
                   onClick={() => deleteProduct(product.id)}
@@ -392,6 +407,18 @@ export function ProductSheet() {
               >
                 <ArrowDownRight className="w-4 h-4" />
                 Apply markdown
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = product.id;
+                  closeProduct();
+                  openReducedTags([id]);
+                }}
+                className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print reduced shelf tag
               </button>
             </form>
           )}

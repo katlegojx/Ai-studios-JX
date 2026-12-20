@@ -6,6 +6,7 @@ import { addDaysISO, compressImageToDataUrl } from '../../lib/utils';
 
 export function AddScreen() {
   const {
+    firebaseUser,
     store,
     addPrefill,
     clearAddPrefill,
@@ -71,12 +72,19 @@ export function AddScreen() {
     setFormError(null);
     const startedAt = Date.now();
     try {
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified Google shop account to run photo label extraction.');
+      }
+      const idToken = await firebaseUser.getIdToken();
       const { dataUrl, fullBase64, mimeType } = await compressImageToDataUrl(file, 420, 0.72);
       setPhotoUrl(dataUrl);
 
       const res = await fetch('/api/extract-label', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           imageBase64: fullBase64,
           mimeType,

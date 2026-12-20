@@ -219,6 +219,9 @@
       "properties": {
         "calendarId": { "type": "string", "maxLength": 256 },
         "calendarName": { "type": "string", "maxLength": 160 },
+        "theme": { "type": "string", "enum": ["dark", "light", "system"] },
+        "motion": { "type": "string", "enum": ["system", "on", "off"] },
+        "sound": { "type": "string", "enum": ["on", "off"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BellRing, Calendar, CheckSquare, Code2, FileText, LogOut, Mail, Plus, RefreshCw, Sheet, X } from 'lucide-react';
+import { BellRing, Calendar, CheckSquare, Code2, FileText, LogOut, Mail, Plus, RefreshCw, Sheet, Volume2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { APP_VERSION, STORE_NAME } from '../../lib/constants';
 import {
@@ -8,13 +8,20 @@ import {
   saveExpiryReminderSettings,
   type ExpiryReminderSettings,
 } from '../../lib/expiryReminders';
+import { getRoleCapabilities } from '../../lib/rbac';
+import { playTone, unlockAudioContext } from '../../lib/utils';
 import type { MotionMode, SoundMode, ThemeMode } from '../../types';
+import { SyncStatusBadge } from '../ui/OfflineIndicator';
+import { PWAInstallButton } from '../ui/PWAInstallButton';
+import { RoleMatrixCard } from '../ui/RoleMatrixCard';
 
 export function SettingsScreen() {
   const {
     store,
+    effectiveSettings,
     profile,
     demoMode,
+    updateUiPreferences,
     updateSettings,
     updateCategories,
     updateSizes,
@@ -48,8 +55,8 @@ export function SettingsScreen() {
   const settings = store?.settings;
   if (!store || !settings) return null;
 
-  const canEditShopLists = profile?.role === 'owner' || profile?.role === 'manager';
-  const isOwner = profile?.role === 'owner';
+  const caps = getRoleCapabilities(profile?.role);
+  const canEditShopLists = caps.canEditShopLists;
 
   function generateTelegramCode() {
     const code = `TG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -68,12 +75,15 @@ export function SettingsScreen() {
         </h1>
       </div>
 
-      {/* Appearance */}
+      {/* Appearance (saved per user) */}
       <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
         <div className="px-5 py-3.5">
           <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Appearance
+            Appearance &amp; audio
           </h2>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+            Personal preferences saved to your account across devices
+          </p>
         </div>
 
         <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -88,9 +98,9 @@ export function SettingsScreen() {
               <button
                 key={t}
                 type="button"
-                onClick={() => void updateSettings({ theme: t })}
+                onClick={() => void updateUiPreferences({ theme: t })}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors ${
-                  settings.theme === t
+                  effectiveSettings.theme === t
                     ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
                     : 'text-neutral-600 dark:text-neutral-400'
                 }`}
@@ -113,9 +123,9 @@ export function SettingsScreen() {
               <button
                 key={m}
                 type="button"
-                onClick={() => void updateSettings({ motion: m })}
+                onClick={() => void updateUiPreferences({ motion: m })}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors ${
-                  settings.motion === m
+                  effectiveSettings.motion === m
                     ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
                     : 'text-neutral-600 dark:text-neutral-400'
                 }`}
@@ -126,28 +136,63 @@ export function SettingsScreen() {
           </div>
         </div>
 
-        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">Sound</div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-              Short chime on barcode scan and stock save
+        <div className="px-5 py-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">Sound</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                Dual-tone POS chime on barcode scan and stock save
+              </div>
+            </div>
+            <div className="inline-flex p-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 self-start">
+              {(['on', 'off'] as SoundMode[]).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    if (s === 'on') {
+                      unlockAudioContext();
+                      playTone('scan-match', 'on');
+                    }
+                    void updateUiPreferences({ sound: s });
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors ${
+                    effectiveSettings.sound === s
+                      ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
+                      : 'text-neutral-600 dark:text-neutral-400'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
             </div>
           </div>
-          <div className="inline-flex p-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 self-start">
-            {(['on', 'off'] as SoundMode[]).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => void updateSettings({ sound: s })}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors ${
-                  settings.sound === s
-                    ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
-                    : 'text-neutral-600 dark:text-neutral-400'
-                }`}
-              >
-                {s}
-              </button>
-            ))}
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={effectiveSettings.sound !== 'on'}
+              onClick={() => {
+                unlockAudioContext();
+                playTone('scan-match', effectiveSettings.sound);
+              }}
+              className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
+              Preview match beep
+            </button>
+            <button
+              type="button"
+              disabled={effectiveSettings.sound !== 'on'}
+              onClick={() => {
+                unlockAudioContext();
+                playTone('scan-new', effectiveSettings.sound);
+              }}
+              className="h-8 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              Preview new barcode beep
+            </button>
           </div>
         </div>
       </section>
@@ -159,7 +204,9 @@ export function SettingsScreen() {
             Shop
           </h2>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Editable category and size lists synced directly to the Add dropdowns
+            {canEditShopLists
+              ? 'Editable category and size lists synced directly to the Add dropdowns'
+              : 'Read-only category and size lists used in the Add dropdowns'}
           </p>
         </div>
 
@@ -268,49 +315,52 @@ export function SettingsScreen() {
         </div>
       </section>
 
-      {/* Notifications */}
-      <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
-        <div className="px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Notifications
-          </h2>
-        </div>
-        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              Daily expiry email
+      {/* Notifications (Owner & Manager) */}
+      {caps.canEditDailyEmailSettings && (
+        <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
+          <div className="px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+              Notifications
+            </h2>
+          </div>
+          <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                Daily expiry email
+              </div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                Morning summary of 2-day and 7-day risks
+              </div>
             </div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-              Morning summary of 2-day and 7-day risks
+            <div className="flex items-center gap-3">
+              <input
+                type="time"
+                aria-label="Daily email time"
+                value={settings.dailyEmailTime || '06:30'}
+                onChange={(e) => void updateSettings({ dailyEmailTime: e.target.value })}
+                className="h-9 px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-xs tabular-nums"
+              />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.dailyEmailEnabled}
+                onClick={() => void updateSettings({ dailyEmailEnabled: !settings.dailyEmailEnabled })}
+                className={`h-9 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                  settings.dailyEmailEnabled
+                    ? 'bg-[#e7f3ee] dark:bg-[#132b23] border-[#0e6f4e]/40 text-[#0e6f4e] dark:text-[#2bb584]'
+                    : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                {settings.dailyEmailEnabled ? 'On' : 'Off'}
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <input
-              type="time"
-              aria-label="Daily email time"
-              value={settings.dailyEmailTime || '06:30'}
-              onChange={(e) => void updateSettings({ dailyEmailTime: e.target.value })}
-              className="h-9 px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-xs tabular-nums"
-            />
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.dailyEmailEnabled}
-              onClick={() => void updateSettings({ dailyEmailEnabled: !settings.dailyEmailEnabled })}
-              className={`h-9 px-3 rounded-lg text-xs font-medium border transition-colors ${
-                settings.dailyEmailEnabled
-                  ? 'bg-[#e7f3ee] dark:bg-[#132b23] border-[#0e6f4e]/40 text-[#0e6f4e] dark:text-[#2bb584]'
-                  : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
-              }`}
-            >
-              {settings.dailyEmailEnabled ? 'On' : 'Off'}
-            </button>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Connections */}
-      <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
+      {/* Connections (Owner & Manager) */}
+      {caps.canUseWorkspace && (
+        <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
         <div className="px-5 py-3.5 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -421,7 +471,7 @@ export function SettingsScreen() {
               Telegram one-time link code
             </div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">
-              {isOwner
+              {caps.canManageTelegram
                 ? 'Send this code to your shop Telegram bot for floor alerts'
                 : 'Owner-only setting'}
             </div>
@@ -432,7 +482,7 @@ export function SettingsScreen() {
                 {settings.telegramCode}
               </span>
             )}
-            {isOwner && (
+            {caps.canManageTelegram && (
               <button
                 type="button"
                 onClick={generateTelegramCode}
@@ -444,7 +494,8 @@ export function SettingsScreen() {
             )}
           </div>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Account */}
       <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -487,29 +538,34 @@ export function SettingsScreen() {
         )}
       </section>
 
-      {/* About */}
+      {/* About & Offline PWA */}
       <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
             <span>The Merchant · {STORE_NAME}</span>
-            <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
-              {demoMode ? 'Demo mode' : 'Live sync'}
-            </span>
+            <SyncStatusBadge />
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
-            Version {APP_VERSION}
+            Version {APP_VERSION} · Offline chiller cache enabled
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSpecToolOpen(true)}
-          className="h-9 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap self-start sm:self-auto"
-        >
-          <Code2 className="w-3.5 h-3.5" />
-          Open spec analyzer
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <PWAInstallButton />
+          {caps.canRunSpecAnalyzer && (
+            <button
+              type="button"
+              onClick={() => setSpecToolOpen(true)}
+              className="h-9 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              Open spec analyzer
+            </button>
+          )}
+        </div>
       </section>
+
+      <RoleMatrixCard currentRole={profile?.role} />
     </div>
   );
 }

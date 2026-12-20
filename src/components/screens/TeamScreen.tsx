@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Check, Copy, Mail, Plus, Trash2, X } from 'lucide-react';
 import { HandoverEmailModal } from '../modals/HandoverEmailModal';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import { formatRelativeTime } from '../../lib/utils';
 import type { UserRole } from '../../types';
+import { RoleMatrixCard } from '../ui/RoleMatrixCard';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../ui/StatePanel';
 
 export function TeamScreen() {
@@ -14,7 +16,9 @@ export function TeamScreen() {
     profile,
     teamProfiles,
     teamInvites,
+    handoverNotes,
     createInvite,
+    addHandoverNote,
     changeMemberRole,
     removeMember,
     notify,
@@ -31,17 +35,22 @@ export function TeamScreen() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [handoverOpen, setHandoverOpen] = useState(false);
 
+  // Quick handover notes state
+  const [handoverShift, setHandoverShift] = useState('Morning Shift');
+  const [handoverText, setHandoverText] = useState('');
+  const [taskInput, setTaskInput] = useState('');
+  const [handoverTasks, setHandoverTasks] = useState<string[]>([]);
+  const [loggingHandover, setLoggingHandover] = useState(false);
+
   if (dataStatus === 'loading') return <LoadingSkeleton rows={4} />;
   if (dataStatus === 'error') {
     return <ErrorState message={dataError || 'Could not load team list.'} onRetry={reloadAllData} />;
   }
 
-  const isOwner = profile?.role === 'owner';
-  const isManager = profile?.role === 'manager';
-  const visibleProfiles =
-    isOwner || isManager
-      ? teamProfiles
-      : teamProfiles.filter((m) => m.id === profile?.id);
+  const caps = getRoleCapabilities(profile?.role);
+  const visibleProfiles = caps.canViewFullTeam
+    ? teamProfiles
+    : teamProfiles.filter((m) => m.id === profile?.id);
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -69,16 +78,42 @@ export function TeamScreen() {
     }
   }
 
+  async function handleLogHandover(e: React.FormEvent) {
+    e.preventDefault();
+    if (!handoverText.trim()) return;
+    setLoggingHandover(true);
+    try {
+      await addHandoverNote({
+        shift: handoverShift,
+        text: handoverText.trim(),
+        open_tasks: handoverTasks,
+      });
+      setHandoverText('');
+      setHandoverTasks([]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to log handover note.', 'error');
+    } finally {
+      setLoggingHandover(false);
+    }
+  }
+
+  function addHandoverTask() {
+    const t = taskInput.trim();
+    if (!t) return;
+    setHandoverTasks((prev) => [...prev, t]);
+    setTaskInput('');
+  }
+
   return (
     <div className="space-y-6 animate-merchant-in">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {isOwner
+            {caps.isOwner
               ? 'Owner controls · public sign-up is blocked; invites expire after one use'
-              : isManager
-                ? 'Manager view · read-only access to team directory'
-                : 'Staff view · showing your account card only'}
+              : caps.isManager
+                ? 'Manager view · read-only access to team directory & handover logging'
+                : 'Staff view · your account card, personal handover notes & role permissions'}
           </p>
           <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100 mt-1">
             Team
@@ -86,15 +121,17 @@ export function TeamScreen() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setHandoverOpen(true)}
-            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Mail className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
-            Handover email
-          </button>
-          {isOwner && (
+          {caps.canSendHandoverEmail && (
+            <button
+              type="button"
+              onClick={() => setHandoverOpen(true)}
+              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Mail className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+              Handover email
+            </button>
+          )}
+          {caps.canManageTeamInvites && (
             <button
               type="button"
               onClick={() => {
@@ -154,7 +191,7 @@ export function TeamScreen() {
                   </div>
                 </dl>
 
-                {isOwner && !isSelf && (
+                {caps.canChangeMemberRoles && !isSelf && (
                   <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center gap-2">
                     <select
                       aria-label={`Change role for ${member.name}`}
@@ -166,14 +203,16 @@ export function TeamScreen() {
                       <option value="manager">Manager</option>
                       <option value="staff">Staff</option>
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => void removeMember(member.id)}
-                      aria-label={`Remove ${member.name}`}
-                      className="h-9 w-9 rounded-lg border border-neutral-200 dark:border-neutral-700 flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {caps.canRemoveMembers && (
+                      <button
+                        type="button"
+                        onClick={() => void removeMember(member.id)}
+                        aria-label={`Remove ${member.name}`}
+                        className="h-9 w-9 rounded-lg border border-neutral-200 dark:border-neutral-700 flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -182,8 +221,149 @@ export function TeamScreen() {
         </div>
       )}
 
+      {/* Quick-Entry Shift Handover Notes Section (All staff log; Managers & Owners read store-wide) */}
+      <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] overflow-hidden">
+        <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Shift handover notes ({handoverNotes.length})
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              {caps.canReadAllHandoverNotes
+                ? 'Log shift updates, cash notes, and open tasks for incoming teams.'
+                : 'Log handover notes for your shift and review your own entries.'}
+            </p>
+          </div>
+        </div>
+
+          <div className="p-5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#0d1110]/50">
+            <form onSubmit={handleLogHandover} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                  <span>Shift</span>
+                  <select
+                    value={handoverShift}
+                    onChange={(e) => setHandoverShift(e.target.value)}
+                    className="w-full mt-1 h-10 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100"
+                  >
+                    <option value="Morning Shift">Morning Shift</option>
+                    <option value="Afternoon Shift">Afternoon Shift</option>
+                    <option value="Night Shift">Night Shift</option>
+                    <option value="Weekend Duty">Weekend Duty</option>
+                  </select>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Handover remarks & notes
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={handoverText}
+                  onChange={(e) => setHandoverText(e.target.value)}
+                  placeholder="Record deliveries received, refrigeration checks, or manager instructions..."
+                  className="w-full p-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-[#0e6f4e]"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                  Open task checklist items (optional)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={taskInput}
+                    onChange={(e) => setTaskInput(e.target.value)}
+                    placeholder="Add task (e.g. Check dairy cold-room temperature)"
+                    className="flex-1 h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addHandoverTask();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={addHandoverTask}
+                    className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    Add task
+                  </button>
+                </div>
+
+                {handoverTasks.length > 0 && (
+                  <ul className="space-y-1 pt-1">
+                    {handoverTasks.map((t, idx) => (
+                      <li
+                        key={idx}
+                        className="text-xs text-neutral-700 dark:text-neutral-300 flex items-center justify-between bg-white dark:bg-[#151b19] px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800"
+                      >
+                        <span>[ ] {t}</span>
+                        <button
+                          type="button"
+                          onClick={() => setHandoverTasks((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-neutral-400 hover:text-red-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={loggingHandover || !handoverText.trim()}
+                  className="h-9 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4" />
+                  {loggingHandover ? 'Logging note...' : 'Log handover note'}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {handoverNotes.length === 0 ? (
+            <p className="p-6 text-xs text-neutral-500 text-center">No handover notes logged yet.</p>
+          ) : (
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+              {handoverNotes.map((note) => (
+                <div key={note.id} className="p-5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#0e6f4e] dark:text-[#2bb584] uppercase tracking-wide">
+                      {note.shift}
+                    </span>
+                    <span className="text-[11px] text-neutral-400 tabular-nums">
+                      {note.who} · {formatRelativeTime(note.when)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap leading-relaxed">
+                    {note.text}
+                  </p>
+                  {note.open_tasks && note.open_tasks.length > 0 && (
+                    <ul className="space-y-1 pt-1">
+                      {note.open_tasks.map((ot, i) => (
+                        <li key={i} className="text-xs text-neutral-600 dark:text-neutral-400 flex items-center gap-1.5 font-mono">
+                          <span className="text-[#0e6f4e] dark:text-[#2bb584]">[ ]</span>
+                          <span>{ot}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
       {/* One-time invite codes table (owner & manager view) */}
-      {(isOwner || isManager) && (
+      {caps.canViewFullTeam && (
         <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800">
             <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
@@ -325,7 +505,11 @@ export function TeamScreen() {
           </form>
         </div>
       )}
-      <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
+      <RoleMatrixCard currentRole={profile?.role} />
+
+      {caps.canSendHandoverEmail && (
+        <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
+      )}
     </div>
   );
 }

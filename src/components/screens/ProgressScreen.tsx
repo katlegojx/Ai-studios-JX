@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Code2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { getRoleCapabilities } from '../../lib/rbac';
 import type { Milestone, MilestoneStatus } from '../../types';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../ui/StatePanel';
 
@@ -13,7 +14,9 @@ export function ProgressScreen() {
     missions,
     updateMilestone,
     setSpecToolOpen,
+    profile,
   } = useApp();
+  const caps = getRoleCapabilities(profile?.role);
 
   const [activeMilestone, setActiveMilestone] = useState<Milestone | null>(null);
   const [editStatus, setEditStatus] = useState<MilestoneStatus>('doing');
@@ -66,14 +69,16 @@ export function ProgressScreen() {
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSpecToolOpen(true)}
-          className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <Code2 className="w-4 h-4" />
-          Spec analyzer
-        </button>
+        {caps.canRunSpecAnalyzer && (
+          <button
+            type="button"
+            onClick={() => setSpecToolOpen(true)}
+            className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Code2 className="w-4 h-4" />
+            Spec analyzer
+          </button>
+        )}
       </div>
 
       {grouped.length === 0 ? (

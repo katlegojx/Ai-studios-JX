@@ -74,10 +74,36 @@ export function formatRelativeTime(iso: string): string {
 export function timestampToISO(value: unknown): string {
   if (!value) return new Date().toISOString();
   if (typeof value === 'string') return value;
-  if (typeof value === 'object' && value !== null && 'toDate' in value) {
-    const fn = (value as { toDate?: () => Date }).toDate;
-    if (typeof fn === 'function') {
-      return fn().toISOString();
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString();
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? new Date().toISOString() : value.toISOString();
+  }
+  if (typeof value === 'object' && value !== null) {
+    const maybeTs = value as {
+      toDate?: () => Date;
+      toMillis?: () => number;
+      seconds?: number;
+      _seconds?: number;
+    };
+    if (typeof maybeTs.toDate === 'function') {
+      try {
+        return maybeTs.toDate().toISOString();
+      } catch {
+        // fall through
+      }
+    }
+    if (typeof maybeTs.toMillis === 'function') {
+      try {
+        return new Date(maybeTs.toMillis()).toISOString();
+      } catch {
+        // fall through
+      }
+    }
+    const secs = typeof maybeTs.seconds === 'number' ? maybeTs.seconds : maybeTs._seconds;
+    if (typeof secs === 'number' && Number.isFinite(secs)) {
+      return new Date(secs * 1000).toISOString();
     }
   }
   return new Date().toISOString();
@@ -97,31 +123,86 @@ export function makeInviteCode(): string {
   return `SPAR-${part}`;
 }
 
-export function playTone(kind: 'success' | 'scan' | 'warn', sound: SoundMode): void {
+export type ToneKind = 'success' | 'scan' | 'scan-match' | 'scan-new' | 'warn';
+
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+export function unlockAudioContext(): void {
+  try {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  } catch {
+    // Ignore autoplay/unlock failures
+  }
+}
+
+function scheduleNote(
+  ctx: AudioContext,
+  freq: number,
+  startOffsetSec: number,
+  durationSec: number,
+  peakGain: number,
+  type: OscillatorType = 'sine'
+): void {
+  const now = ctx.currentTime + startOffsetSec;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + durationSec + 0.015);
+}
+
+export function playTone(kind: ToneKind, sound: SoundMode): void {
   if (sound !== 'on' || typeof window === 'undefined') return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    if (kind === 'scan') {
-      osc.frequency.value = 1040;
-      gain.gain.value = 0.06;
-    } else if (kind === 'warn') {
-      osc.frequency.value = 380;
-      gain.gain.value = 0.05;
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const playNow = () => {
+      if (kind === 'scan-match' || kind === 'scan') {
+        // Crisp POS checkout confirmation chime: B5 -> F#6
+        scheduleNote(ctx, 987.77, 0, 0.065, 0.09, 'triangle');
+        scheduleNote(ctx, 1479.98, 0.072, 0.1, 0.1, 'sine');
+      } else if (kind === 'scan-new') {
+        // Distinct new-barcode discovery beep: E5 -> A5
+        scheduleNote(ctx, 659.25, 0, 0.07, 0.085, 'sine');
+        scheduleNote(ctx, 880.0, 0.078, 0.11, 0.09, 'triangle');
+      } else if (kind === 'warn') {
+        scheduleNote(ctx, 349.23, 0, 0.08, 0.06, 'sine');
+        scheduleNote(ctx, 261.63, 0.085, 0.11, 0.055, 'sine');
+      } else {
+        // Subtle two-note save chime
+        scheduleNote(ctx, 587.33, 0, 0.055, 0.055, 'sine');
+        scheduleNote(ctx, 880.0, 0.06, 0.08, 0.06, 'sine');
+      }
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(playNow).catch(() => {});
     } else {
-      osc.frequency.value = 660;
-      gain.gain.value = 0.05;
+      playNow();
     }
-    osc.type = 'sine';
-    osc.start();
-    osc.stop(ctx.currentTime + 0.09);
   } catch {
     // Ignore audio context autoplay errors
   }

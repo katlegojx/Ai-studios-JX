@@ -16,15 +16,18 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Mail,
+  Printer,
   ScanBarcode,
   ShoppingCart,
   Sparkles,
   Trash2,
+  Truck,
 } from 'lucide-react';
 import { HandoverEmailModal } from '../modals/HandoverEmailModal';
 import { MorningBriefingModal } from '../modals/MorningBriefingModal';
 import { useApp } from '../../contexts/AppContext';
 import { STORE_NAME } from '../../lib/constants';
+import { getRoleCapabilities } from '../../lib/rbac';
 import {
   addDaysISO,
   daysLeftFromExpiry,
@@ -53,7 +56,8 @@ export function TodayScreen() {
     deliveries,
     orderDrafts,
     store,
-    setScanOpen,
+    openScanner,
+    openReducedTags,
     openProduct,
     markDeliveryChecked,
     sendOrderDraft,
@@ -65,6 +69,7 @@ export function TodayScreen() {
 
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [briefingOpen, setBriefingOpen] = useState(false);
+  const caps = getRoleCapabilities(profile?.role);
 
   const isDark =
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
@@ -180,15 +185,15 @@ export function TodayScreen() {
         list.push({
           id: `del-${d.id}`,
           kind: 'delivery',
-          title: `Check delivery: ${d.supplier}`,
+          title: `Receive delivery: ${d.supplier}`,
           meta: `${d.lines.length} line(s) scheduled ${formatShortDate(d.date)}`,
-          actionLabel: 'Mark checked',
-          onOpen: () => void markDeliveryChecked(d.id),
+          actionLabel: 'Scan receive',
+          onOpen: () => openScanner('receive', d.id),
         });
       });
 
     return list;
-  }, [deliveries, markDeliveryChecked, openProduct, orderDrafts, products, sendOrderDraft]);
+  }, [deliveries, openProduct, openScanner, orderDrafts, products, sendOrderDraft]);
 
   const expiring48h = useMemo(() => {
     return products.filter((p) => {
@@ -229,7 +234,7 @@ export function TodayScreen() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {products.length === 0 && (profile?.role === 'owner' || profile?.role === 'manager') && (
+          {products.length === 0 && caps.canSeedSampleData && (
             <button
               type="button"
               onClick={() => void seedSampleShopData()}
@@ -238,25 +243,37 @@ export function TodayScreen() {
               Load sample data
             </button>
           )}
+          {caps.canGenerateMorningBriefing && (
+            <button
+              type="button"
+              onClick={() => setBriefingOpen(true)}
+              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+              Morning briefing
+            </button>
+          )}
+          {caps.canUseWorkspace && (
+            <button
+              type="button"
+              onClick={() => openWorkspace('calendar')}
+              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              Calendar
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setBriefingOpen(true)}
+            onClick={() => openScanner('receive')}
             className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
-            <Sparkles className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
-            Morning briefing
+            <Truck className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+            Rapid receive
           </button>
           <button
             type="button"
-            onClick={() => openWorkspace('calendar')}
-            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-          >
-            <CalendarPlus className="w-4 h-4" />
-            Calendar
-          </button>
-          <button
-            type="button"
-            onClick={() => setScanOpen(true)}
+            onClick={() => openScanner('lookup')}
             className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
             <ScanBarcode className="w-4 h-4" />
@@ -281,20 +298,30 @@ export function TodayScreen() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (expiring48h[0]) {
-                openProduct(expiring48h[0].id, 'view');
-              } else {
-                navigate('stock');
-              }
-            }}
-            className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0 shadow-xs"
-          >
-            Review batches ({expiring48h.length})
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openReducedTags(expiring48h.map((p) => p.id))}
+              className="h-9 px-3.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#151b19] text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/60 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print tags
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (expiring48h[0]) {
+                  openProduct(expiring48h[0].id, 'view');
+                } else {
+                  navigate('stock');
+                }
+              }}
+              className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-xs"
+            >
+              Review batches ({expiring48h.length})
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -324,13 +351,23 @@ export function TodayScreen() {
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">product lines</p>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-4">
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">Waste this week</p>
-          <p className="text-2xl lg:text-3xl font-bold font-mono tabular-nums mt-2 text-neutral-900 dark:text-neutral-100">
-            {formatZAR(stats.wasteWeek)}
-          </p>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">last 7 days</p>
-        </div>
+        {caps.canViewStoreFinancialKPIs ? (
+          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-4">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">Waste this week</p>
+            <p className="text-2xl lg:text-3xl font-bold font-mono tabular-nums mt-2 text-neutral-900 dark:text-neutral-100">
+              {formatZAR(stats.wasteWeek)}
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">last 7 days</p>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-4">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">Floor tasks</p>
+            <p className="text-2xl lg:text-3xl font-bold font-mono tabular-nums mt-2 text-neutral-900 dark:text-neutral-100">
+              {tasks.length}
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">queued for shift</p>
+          </div>
+        )}
       </section>
 
       {/* 14-day Expiry Graph */}
@@ -424,14 +461,16 @@ export function TodayScreen() {
             {store?.seeded === false && products.length === 0 && (
               <span className="text-xs text-neutral-400">New store</span>
             )}
-            <button
-              type="button"
-              onClick={() => setHandoverOpen(true)}
-              className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
-              Send handover
-            </button>
+            {caps.canSendHandoverEmail && (
+              <button
+                type="button"
+                onClick={() => setHandoverOpen(true)}
+                className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
+                Send handover
+              </button>
+            )}
           </div>
         </div>
 
@@ -478,21 +517,32 @@ export function TodayScreen() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={`Schedule "${task.title}" on Google Calendar`}
-                      title="Schedule on Google Calendar"
-                      onClick={() =>
-                        openWorkspace('calendar', {
-                          title: task.title,
-                          description: task.meta,
-                          date: addDaysISO(0),
-                        })
-                      }
-                      className="h-9 w-9 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center justify-center transition-colors"
-                    >
-                      <CalendarPlus className="w-4 h-4" />
-                    </button>
+                    {caps.canUseWorkspace && (
+                      <button
+                        type="button"
+                        aria-label={`Schedule "${task.title}" on Google Calendar`}
+                        title="Schedule on Google Calendar"
+                        onClick={() =>
+                          openWorkspace('calendar', {
+                            title: task.title,
+                            description: task.meta,
+                            date: addDaysISO(0),
+                          })
+                        }
+                        className="h-9 w-9 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center justify-center transition-colors"
+                      >
+                        <CalendarPlus className="w-4 h-4" />
+                      </button>
+                    )}
+                    {task.kind === 'delivery' && (
+                      <button
+                        type="button"
+                        onClick={() => void markDeliveryChecked(task.id.replace(/^del-/, ''))}
+                        className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        Mark checked
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={task.onOpen}
@@ -508,8 +558,12 @@ export function TodayScreen() {
         )}
       </section>
 
-      <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
-      <MorningBriefingModal open={briefingOpen} onClose={() => setBriefingOpen(false)} />
+      {caps.canSendHandoverEmail && (
+        <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
+      )}
+      {caps.canGenerateMorningBriefing && (
+        <MorningBriefingModal open={briefingOpen} onClose={() => setBriefingOpen(false)} />
+      )}
     </div>
   );
 }
