@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   CalendarPlus,
@@ -189,6 +190,17 @@ export function TodayScreen() {
     return list;
   }, [deliveries, markDeliveryChecked, openProduct, orderDrafts, products, sendOrderDraft]);
 
+  const expiring48h = useMemo(() => {
+    return products.filter((p) => {
+      const d = daysLeftFromExpiry(p.expiry_date);
+      return p.quantity > 0 && d >= 0 && d <= 2;
+    });
+  }, [products]);
+
+  const expiring48hUnits = useMemo(() => {
+    return expiring48h.reduce((sum, p) => sum + p.quantity, 0);
+  }, [expiring48h]);
+
   if (dataStatus === 'loading') {
     return <LoadingSkeleton rows={5} />;
   }
@@ -252,6 +264,39 @@ export function TodayScreen() {
           </button>
         </div>
       </div>
+
+      {/* Automated Expiry Notification Banner (within 48 hours) */}
+      {expiring48h.length > 0 && (
+        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/40 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-merchant-in">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300 shrink-0 mt-0.5 sm:mt-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-red-900 dark:text-red-200">
+                Action Required: {expiring48hUnits} unit{expiring48hUnits === 1 ? '' : 's'} expiring within 48 hours
+              </h2>
+              <p className="text-xs text-red-700 dark:text-red-300 mt-0.5">
+                {expiring48h.length} product batch{expiring48h.length === 1 ? '' : 'es'} require immediate markdown or rotation to prevent waste.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (expiring48h[0]) {
+                openProduct(expiring48h[0].id, 'view');
+              } else {
+                navigate('stock');
+              }
+            }}
+            className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0 shadow-xs"
+          >
+            Review batches ({expiring48h.length})
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* KPI Row */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4" aria-label="Today metrics">
