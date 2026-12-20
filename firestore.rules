@@ -138,7 +138,7 @@ service cloud.firestore {
         && (!('marked_down' in data) || data.marked_down is bool)
         && (!('low_stock_threshold' in data) || (data.low_stock_threshold is number && data.low_stock_threshold >= 0 && data.low_stock_threshold <= 10000))
         && isValidString(data.expiry_date, 1, 32)
-        && isValidString(data.photo_url, 0, 120000)
+        && isValidString(data.photo_url, 0, 40000)
         && (!('planogram_fridge' in data) || isValidString(data.planogram_fridge, 0, 64))
         && (!('planogram_row' in data) || isValidString(data.planogram_row, 0, 64))
         && (!('planogram_col' in data) || isValidString(data.planogram_col, 0, 64))
@@ -256,8 +256,8 @@ service cloud.firestore {
     }
 
     function isValidHandoverNote(data, storeId, noteId) {
-      return data.keys().hasAll(['id', 'shift', 'text', 'open_tasks', 'who', 'when', 'store_id'])
-        && data.keys().hasOnly(['id', 'shift', 'text', 'open_tasks', 'who', 'when', 'store_id'])
+      return data.keys().hasAll(['id', 'shift', 'text', 'open_tasks', 'who', 'who_uid', 'when', 'store_id'])
+        && data.keys().hasOnly(['id', 'shift', 'text', 'open_tasks', 'who', 'who_uid', 'when', 'store_id'])
         && data.id == noteId
         && isValidId(data.id)
         && data.store_id == storeId
@@ -265,7 +265,16 @@ service cloud.firestore {
         && isValidString(data.text, 0, 1000)
         && isValidStringList(data.open_tasks, 20)
         && isValidString(data.who, 1, 120)
+        && data.who_uid == request.auth.uid
         && data.when is timestamp;
+    }
+
+    function isValidUserPreference(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['calendarId', 'calendarName', 'updatedAt'])
+        && (!('calendarId' in data) || isValidString(data.calendarId, 1, 256))
+        && (!('calendarName' in data) || isValidString(data.calendarName, 0, 160))
+        && data.updatedAt is timestamp;
     }
 
     function isValidSeasonPlan(data, storeId, planId) {
@@ -278,6 +287,21 @@ service cloud.firestore {
         && isValidString(data.dates, 1, 80)
         && isValidString(data.category, 1, 80)
         && isValidString(data.expected_lift, 1, 64);
+    }
+
+    // ---------------------------------------------------------
+    // Private per-user preferences (never stores OAuth tokens)
+    // ---------------------------------------------------------
+    match /users/{uid}/preferences/{prefId} {
+      allow get: if isValidId(uid) && isValidId(prefId) && isVerified() && request.auth.uid == uid;
+      allow list: if isValidId(uid) && isVerified() && request.auth.uid == uid;
+      allow create, update: if isValidId(uid)
+        && isValidId(prefId)
+        && isVerified()
+        && request.auth.uid == uid
+        && isValidUserPreference(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isValidId(prefId) && isVerified() && request.auth.uid == uid;
     }
 
     // ---------------------------------------------------------
@@ -330,7 +354,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isStoreOwner(storeId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categories', 'sizes', 'settings', 'seeded', 'updatedAt']))
-          || (isStoreManager(storeId) && incoming().diff(existing()).affectedKeys().hasOnly(['categories', 'sizes', 'settings', 'updatedAt']))
+          || (
+            isStoreManager(storeId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['categories', 'sizes', 'settings', 'updatedAt'])
+            && incoming().settings.get('telegramCode', '') == existing().settings.get('telegramCode', '')
+            && incoming().settings.get('telegramLinked', false) == existing().settings.get('telegramLinked', false)
+          )
         );
       allow delete: if false;
 
@@ -430,18 +459,28 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isStoreStaffOrAbove(storeId)
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'size', 'category', 'barcode', 'supplier', 'quantity', 'price',
-            'markdown_price', 'marked_down', 'low_stock_threshold', 'expiry_date',
-            'photo_url', 'planogram_fridge', 'planogram_row', 'planogram_col', 'sold_7d', 'updatedAt'
-          ]);
+          && (
+            (
+              (isStoreOwner(storeId) || isStoreManager(storeId))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'size', 'category', 'barcode', 'supplier', 'quantity', 'price',
+                'markdown_price', 'marked_down', 'low_stock_threshold', 'expiry_date',
+                'photo_url', 'planogram_fridge', 'planogram_row', 'planogram_col', 'sold_7d', 'updatedAt'
+              ])
+            )
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'quantity', 'markdown_price', 'marked_down', 'expiry_date',
+              'photo_url', 'planogram_fridge', 'planogram_row', 'planogram_col', 'updatedAt'
+            ])
+          );
         allow delete: if isValidId(storeId) && isValidId(productId) && (isStoreOwner(storeId) || isStoreManager(storeId));
       }
 
-      // Append-only product events
+      // Append-only product events (staff read only their own events; owner/manager read store-wide)
       match /product_events/{eventId} {
-        allow get: if isValidId(storeId) && isValidId(eventId) && isStoreStaffOrAbove(storeId);
-        allow list: if isStoreStaffOrAbove(storeId);
+        allow get, list: if isStoreOwner(storeId)
+          || isStoreManager(storeId)
+          || (isStoreMember(storeId) && existing().who_uid == request.auth.uid);
         allow create: if isValidId(storeId)
           && isValidId(eventId)
           && isVerified()
@@ -451,10 +490,11 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Append-only waste events
+      // Append-only waste events (staff read only their own events; owner/manager read store-wide)
       match /waste_events/{eventId} {
-        allow get: if isValidId(storeId) && isValidId(eventId) && isStoreStaffOrAbove(storeId);
-        allow list: if isStoreStaffOrAbove(storeId);
+        allow get, list: if isStoreOwner(storeId)
+          || isStoreManager(storeId)
+          || (isStoreMember(storeId) && existing().who_uid == request.auth.uid);
         allow create: if isValidId(storeId)
           && isValidId(eventId)
           && isVerified()
@@ -504,10 +544,11 @@ service cloud.firestore {
         allow delete: if isValidId(storeId) && isValidId(deliveryId) && (isStoreOwner(storeId) || isStoreManager(storeId));
       }
 
-      // Handover notes
+      // Handover notes (staff read only their own notes; owner/manager read store-wide)
       match /handover_notes/{noteId} {
-        allow get: if isValidId(storeId) && isValidId(noteId) && isStoreStaffOrAbove(storeId);
-        allow list: if isStoreStaffOrAbove(storeId);
+        allow get, list: if isStoreOwner(storeId)
+          || isStoreManager(storeId)
+          || (isStoreMember(storeId) && existing().who_uid == request.auth.uid);
         allow create: if isValidId(storeId) && isValidId(noteId) && isVerified() && isValidHandoverNote(incoming(), storeId, noteId) && incoming().when == request.time && isStoreStaffOrAbove(storeId);
         allow update, delete: if false;
       }

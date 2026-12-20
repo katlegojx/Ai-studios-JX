@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { STORE_NAME } from '../../lib/constants';
+import { GoogleMark } from '../ui/GoogleMark';
 
 export function AuthScreen() {
   const {
@@ -113,10 +114,11 @@ export function AuthScreen() {
             <button
               type="button"
               onClick={() => void signInWithGoogle()}
-              className="w-full h-11 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full h-11 rounded-lg bg-white dark:bg-[#0d1110] hover:bg-neutral-50 dark:hover:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-neutral-100 text-sm font-medium inline-flex items-center justify-center gap-2.5 shadow-xs transition-colors"
             >
+              <GoogleMark className="w-4 h-4" />
               Sign in with Google
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 text-neutral-400" />
             </button>
 
             <button

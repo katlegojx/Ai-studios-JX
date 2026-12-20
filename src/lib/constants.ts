@@ -649,7 +649,7 @@ export function buildSampleOrders(): OrderDraft[] {
   ];
 }
 
-export function buildSampleHandovers(): HandoverNote[] {
+export function buildSampleHandovers(ownerUid = 'demo-owner'): HandoverNote[] {
   return [
     {
       id: 'hn-1',
@@ -657,6 +657,7 @@ export function buildSampleHandovers(): HandoverNote[] {
       text: 'Dairy chiller front rail rotated. Please double-check Chicken Mayo Wraps at 16:00 for final markdown.',
       open_tasks: ['Check Clover delivery', 'Markdown wraps if > 3 left'],
       who: 'Katlego Josh',
+      who_uid: ownerUid,
       when: new Date(Date.now() - 4 * 3600000).toISOString(),
       store_id: STORE_ID,
     },

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, GripVertical, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, GripVertical, LayoutGrid, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { FRIDGES } from '../../lib/constants';
 import { daysLeftFromExpiry, expiryTier, formatDaysLeft } from '../../lib/utils';
 import type { FridgeDefinition, Product } from '../../types';
+import { StoreFloorPlan } from '../planogram/StoreFloorPlan';
 import { ProductVisual } from '../ui/ProductVisual';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../ui/StatePanel';
 
@@ -20,6 +21,7 @@ export function PlanogramScreen() {
   } = useApp();
 
   const [selectedFridgeId, setSelectedFridgeId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'floor' | 'cards'>('floor');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pickerCell, setPickerCell] = useState<{ row: string; col: string } | null>(null);
 
@@ -275,20 +277,50 @@ export function PlanogramScreen() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Tap any fridge card to inspect and edit its size × type shelf grid
+            {viewMode === 'floor'
+              ? 'Select a fixture bay on the floor map to inspect expiring stock or open its shelf grid'
+              : 'Tap any fridge card to inspect and edit its size × type shelf grid'}
           </p>
           <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100 mt-1">
             Planogram
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => navigate('add')}
-          className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Add product
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="inline-flex p-1 rounded-lg bg-neutral-200/70 dark:bg-neutral-900">
+            <button
+              type="button"
+              onClick={() => setViewMode('floor')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'floor'
+                  ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              Floor plan
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'cards'
+                  ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Fridge cards
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('add')}
+            className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Add product
+          </button>
+        </div>
       </div>
 
       {products.length === 0 ? (
@@ -297,6 +329,12 @@ export function PlanogramScreen() {
           description="Add products first — empty slots stay empty until you place real stock."
           actionLabel="Add first product"
           onAction={() => navigate('add')}
+        />
+      ) : viewMode === 'floor' ? (
+        <StoreFloorPlan
+          products={products}
+          onOpenFridgeGrid={(fridgeId) => setSelectedFridgeId(fridgeId)}
+          onOpenProduct={(productId) => openProduct(productId, 'view')}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

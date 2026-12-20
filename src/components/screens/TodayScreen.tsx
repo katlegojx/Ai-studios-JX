@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,12 +11,17 @@ import {
 import {
   ArrowDownRight,
   ArrowRight,
+  CalendarPlus,
   CheckCircle2,
   ClipboardCheck,
+  Mail,
   ScanBarcode,
   ShoppingCart,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { HandoverEmailModal } from '../modals/HandoverEmailModal';
+import { MorningBriefingModal } from '../modals/MorningBriefingModal';
 import { useApp } from '../../contexts/AppContext';
 import { STORE_NAME } from '../../lib/constants';
 import {
@@ -54,7 +59,11 @@ export function TodayScreen() {
     navigate,
     seedSampleShopData,
     profile,
+    openWorkspace,
   } = useApp();
+
+  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
 
   const isDark =
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
@@ -207,7 +216,7 @@ export function TodayScreen() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {products.length === 0 && (profile?.role === 'owner' || profile?.role === 'manager') && (
             <button
               type="button"
@@ -217,6 +226,22 @@ export function TodayScreen() {
               Load sample data
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setBriefingOpen(true)}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+            Morning briefing
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('calendar')}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <CalendarPlus className="w-4 h-4" />
+            Calendar
+          </button>
           <button
             type="button"
             onClick={() => setScanOpen(true)}
@@ -350,9 +375,19 @@ export function TodayScreen() {
               {tasks.length} action{tasks.length === 1 ? '' : 's'} queued
             </p>
           </div>
-          {store?.seeded === false && products.length === 0 && (
-            <span className="text-xs text-neutral-400">New store</span>
-          )}
+          <div className="flex items-center gap-2">
+            {store?.seeded === false && products.length === 0 && (
+              <span className="text-xs text-neutral-400">New store</span>
+            )}
+            <button
+              type="button"
+              onClick={() => setHandoverOpen(true)}
+              className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
+              Send handover
+            </button>
+          </div>
         </div>
 
         {tasks.length === 0 ? (
@@ -397,19 +432,39 @@ export function TodayScreen() {
                       {task.meta}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={task.onOpen}
-                    className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {task.actionLabel}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Schedule "${task.title}" on Google Calendar`}
+                      title="Schedule on Google Calendar"
+                      onClick={() =>
+                        openWorkspace('calendar', {
+                          title: task.title,
+                          description: task.meta,
+                          date: addDaysISO(0),
+                        })
+                      }
+                      className="h-9 w-9 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center justify-center transition-colors"
+                    >
+                      <CalendarPlus className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={task.onOpen}
+                      className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {task.actionLabel}
+                    </button>
+                  </div>
                 </li>
               );
             })}
           </ul>
         )}
       </section>
+
+      <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
+      <MorningBriefingModal open={briefingOpen} onClose={() => setBriefingOpen(false)} />
     </div>
   );
 }

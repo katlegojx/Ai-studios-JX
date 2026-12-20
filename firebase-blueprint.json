@@ -52,7 +52,7 @@
         "marked_down": { "type": "boolean" },
         "low_stock_threshold": { "type": "number" },
         "expiry_date": { "type": "string", "maxLength": 32 },
-        "photo_url": { "type": "string", "maxLength": 120000 },
+        "photo_url": { "type": "string", "maxLength": 40000 },
         "planogram_fridge": { "type": "string", "maxLength": 64 },
         "planogram_row": { "type": "string", "maxLength": 64 },
         "planogram_col": { "type": "string", "maxLength": 64 },
@@ -192,10 +192,11 @@
         "text": { "type": "string", "maxLength": 1000 },
         "open_tasks": { "type": "array", "description": "Open task notes (max 20)." },
         "who": { "type": "string", "maxLength": 120 },
+        "who_uid": { "type": "string", "maxLength": 128 },
         "when": { "type": "string", "format": "date-time" },
         "store_id": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "shift", "text", "open_tasks", "who", "when", "store_id"]
+      "required": ["id", "shift", "text", "open_tasks", "who", "who_uid", "when", "store_id"]
     },
     "SeasonPlan": {
       "title": "SeasonPlan",
@@ -210,9 +211,24 @@
         "store_id": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "dates", "category", "expected_lift", "store_id"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Strictly private per-user preference document (never stores OAuth tokens).",
+      "type": "object",
+      "properties": {
+        "calendarId": { "type": "string", "maxLength": 256 },
+        "calendarName": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
     }
   },
   "firestore": {
+    "/users/{uid}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Private per-user preferences readable and writable strictly by the owning user."
+    },
     "/invite_codes/{code}": {
       "schema": { "$ref": "#/entities/InviteCode" },
       "description": "Single-use invite lookup documents for onboarding verified users without exposing store invite lists."

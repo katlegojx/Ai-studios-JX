@@ -292,6 +292,143 @@ app.post('/api/parse-spec', async (req, res) => {
   }
 });
 
+app.post('/api/morning-briefing', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const storeName =
+      typeof body.storeName === 'string' && body.storeName.trim()
+        ? body.storeName.trim().slice(0, 120)
+        : 'SEDIBA SPAR EXPRESS';
+    const dateLabel =
+      typeof body.dateLabel === 'string' && body.dateLabel.trim()
+        ? body.dateLabel.trim().slice(0, 80)
+        : new Date().toISOString().slice(0, 10);
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Morning briefing generation is not configured yet. Check your API key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const compactSnapshot = JSON.stringify(
+      {
+        storeName,
+        dateLabel,
+        metrics: body.metrics ?? {},
+        urgentItems: Array.isArray(body.urgentItems) ? body.urgentItems.slice(0, 15) : [],
+        stockGaps: Array.isArray(body.stockGaps) ? body.stockGaps.slice(0, 12) : [],
+        recentWaste: Array.isArray(body.recentWaste) ? body.recentWaste.slice(0, 10) : [],
+        pendingDeliveries: Array.isArray(body.pendingDeliveries) ? body.pendingDeliveries.slice(0, 6) : [],
+        openOrders: Array.isArray(body.openOrders) ? body.openOrders.slice(0, 6) : [],
+        latestHandoverNote: body.latestHandoverNote ?? null,
+      },
+      null,
+      2
+    );
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction:
+        'You write crisp, practical opening-shift morning briefing notes for a South African grocery store (use ZAR / "R"). ' +
+        'Base every single number, product name, and task strictly on the provided snapshot JSON. Do not invent items or numbers. ' +
+        'If there are no urgent items or deliveries, explicitly say so and focus on routine chilled-aisle checks.',
+      input: [
+        {
+          type: 'text',
+          text:
+            `Generate a morning briefing summary note for the opening shift based strictly on this live store snapshot:\n\n${compactSnapshot}`,
+        },
+      ],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Short note title with store/date, e.g. Morning Briefing — Sat 19 Dec.' },
+            headline: { type: 'string', description: 'One direct sentence summarizing today’s opening focus.' },
+            summary: { type: 'string', description: '2–3 concise sentences covering key store metrics and risk areas.' },
+            priorityChecks: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  item: { type: 'string', description: 'Specific product or area to check.' },
+                  action: { type: 'string', description: 'Concrete floor action (e.g., mark down 30%, pull from chiller, reorder).' },
+                  urgency: { type: 'string', description: 'urgent, high, or normal' },
+                },
+                required: ['item', 'action', 'urgency'],
+              },
+            },
+            openingChecklist: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '4 to 6 short, checkable opening-shift steps.',
+            },
+            noteText: {
+              type: 'string',
+              description: 'Clean plain-text formatted briefing note ready to save in Google Docs or paste into Google Keep (use simple dashes and [ ] checkboxes, no markdown bold stars).',
+            },
+          },
+          required: ['title', 'headline', 'summary', 'priorityChecks', 'openingChecklist', 'noteText'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({ error: 'Received an empty morning briefing. Please try again.' });
+      return;
+    }
+
+    const parsed = JSON.parse(rawText);
+    const priorityChecks = Array.isArray(parsed.priorityChecks)
+      ? parsed.priorityChecks
+          .slice(0, 8)
+          .map((c: { item?: unknown; action?: unknown; urgency?: unknown }) => ({
+            item: typeof c?.item === 'string' ? c.item.slice(0, 140) : '',
+            action: typeof c?.action === 'string' ? c.action.slice(0, 220) : '',
+            urgency:
+              c?.urgency === 'urgent' || c?.urgency === 'high' || c?.urgency === 'normal'
+                ? c.urgency
+                : 'normal',
+          }))
+          .filter((c: { item: string }) => c.item.length > 0)
+      : [];
+
+    const openingChecklist = Array.isArray(parsed.openingChecklist)
+      ? parsed.openingChecklist
+          .slice(0, 8)
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s: string) => s.trim().slice(0, 180))
+      : [];
+
+    res.json({
+      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 120) : `Morning Briefing — ${dateLabel}`,
+      headline: typeof parsed.headline === 'string' ? parsed.headline.trim().slice(0, 240) : '',
+      summary: typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 600) : '',
+      priorityChecks,
+      openingChecklist,
+      noteText: typeof parsed.noteText === 'string' ? parsed.noteText.trim().slice(0, 6000) : '',
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unexpected server error.';
+    if (message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')) {
+      res.status(401).json({ error: 'Gemini API key issue. Please check Settings > Secrets.' });
+      return;
+    }
+    if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
+      res.status(429).json({ error: 'Rate limit reached while generating briefing. Please retry shortly.' });
+      return;
+    }
+    res.status(500).json({ error: `Morning briefing failed: ${message}` });
+  }
+});
+
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

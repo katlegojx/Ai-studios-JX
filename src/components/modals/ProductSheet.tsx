@@ -249,9 +249,15 @@ export function ProductSheet() {
                     min="0"
                     step="0.01"
                     value={editPrice}
+                    disabled={!canDelete}
                     onChange={(e) => setEditPrice(e.target.value)}
-                    className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums"
+                    className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-neutral-50 dark:disabled:bg-neutral-900"
                   />
+                  {!canDelete && (
+                    <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Manager or owner access required to edit price.
+                    </p>
+                  )}
                 </div>
               </div>
               <div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Check, Copy, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, Mail, Plus, Trash2, X } from 'lucide-react';
+import { HandoverEmailModal } from '../modals/HandoverEmailModal';
 import { useApp } from '../../contexts/AppContext';
 import { formatRelativeTime } from '../../lib/utils';
 import type { UserRole } from '../../types';
@@ -17,6 +18,9 @@ export function TeamScreen() {
     changeMemberRole,
     removeMember,
     notify,
+    hasMoreTeamInvites,
+    loadingMoreTeamInvites,
+    loadMoreTeamInvites,
   } = useApp();
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -25,6 +29,7 @@ export function TeamScreen() {
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [handoverOpen, setHandoverOpen] = useState(false);
 
   if (dataStatus === 'loading') return <LoadingSkeleton rows={4} />;
   if (dataStatus === 'error') {
@@ -80,19 +85,29 @@ export function TeamScreen() {
           </h1>
         </div>
 
-        {isOwner && (
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setInviteError(null);
-              setInviteOpen(true);
-            }}
-            className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={() => setHandoverOpen(true)}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
-            Invite staff
+            <Mail className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+            Handover email
           </button>
-        )}
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => {
+                setInviteError(null);
+                setInviteOpen(true);
+              }}
+              className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Invite staff
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Staff list */}
@@ -226,6 +241,18 @@ export function TeamScreen() {
                   ))}
                 </tbody>
               </table>
+              {hasMoreTeamInvites && (
+                <div className="p-4 border-t border-neutral-100 dark:border-neutral-800 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreTeamInvites}
+                    onClick={() => void loadMoreTeamInvites()}
+                    className="h-9 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {loadingMoreTeamInvites ? 'Loading more invites...' : 'Load more invites'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -298,6 +325,7 @@ export function TeamScreen() {
           </form>
         </div>
       )}
+      <HandoverEmailModal open={handoverOpen} onClose={() => setHandoverOpen(false)} />
     </div>
   );
 }

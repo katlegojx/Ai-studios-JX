@@ -1,7 +1,13 @@
-import { useState } from 'react';
-import { Code2, LogOut, Plus, RefreshCw, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BellRing, Calendar, CheckSquare, Code2, FileText, LogOut, Mail, Plus, RefreshCw, Sheet, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { APP_VERSION, STORE_NAME } from '../../lib/constants';
+import {
+  EXPIRY_REMINDER_SETTINGS_EVENT,
+  loadExpiryReminderSettings,
+  saveExpiryReminderSettings,
+  type ExpiryReminderSettings,
+} from '../../lib/expiryReminders';
 import type { MotionMode, SoundMode, ThemeMode } from '../../types';
 
 export function SettingsScreen() {
@@ -14,17 +20,36 @@ export function SettingsScreen() {
     updateSizes,
     signOutUser,
     setSpecToolOpen,
+    googleAccessToken,
+    openWorkspace,
     notify,
   } = useApp();
 
   const [newCategory, setNewCategory] = useState('');
   const [newSize, setNewSize] = useState('');
   const [showPasswordHelp, setShowPasswordHelp] = useState(false);
+  const [expiryPrefs, setExpiryPrefs] = useState<ExpiryReminderSettings>(() =>
+    loadExpiryReminderSettings(profile?.id)
+  );
+
+  useEffect(() => {
+    setExpiryPrefs(loadExpiryReminderSettings(profile?.id));
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<ExpiryReminderSettings>).detail;
+      window.setTimeout(() => {
+        if (detail) setExpiryPrefs(detail);
+        else setExpiryPrefs(loadExpiryReminderSettings(profile?.id));
+      }, 0);
+    };
+    window.addEventListener(EXPIRY_REMINDER_SETTINGS_EVENT, handler);
+    return () => window.removeEventListener(EXPIRY_REMINDER_SETTINGS_EVENT, handler);
+  }, [profile?.id]);
 
   const settings = store?.settings;
   if (!store || !settings) return null;
 
   const canEditShopLists = profile?.role === 'owner' || profile?.role === 'manager';
+  const isOwner = profile?.role === 'owner';
 
   function generateTelegramCode() {
     const code = `TG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -286,10 +311,109 @@ export function SettingsScreen() {
 
       {/* Connections */}
       <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
-        <div className="px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Connections
-          </h2>
+        <div className="px-5 py-3.5 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+              Connections
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              {googleAccessToken
+                ? 'Google Workspace connected in memory for this session'
+                : 'Connect Google Workspace to sync Calendar, Gmail, Sheets, Docs, and Tasks'}
+            </p>
+          </div>
+        </div>
+        <div className="px-5 py-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => openWorkspace('calendar')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            Calendar
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('gmail')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Gmail
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('sheets')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+          >
+            <Sheet className="w-3.5 h-3.5" />
+            Sheets
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('docs')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Docs
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('tasks')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            Tasks
+          </button>
+        </div>
+        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+              <BellRing className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584] shrink-0" />
+              Auto expiry calendar reminders
+            </div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
+              {expiryPrefs.enabled
+                ? `Active · ≤ ${expiryPrefs.thresholdDays}d left · ${
+                    expiryPrefs.leadDays === 0 ? 'expiry morning' : `${expiryPrefs.leadDays}d before`
+                  } at ${expiryPrefs.reminderTime}`
+                : 'Automatically schedule Google Calendar reminders for high-risk batches'}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openWorkspace('calendar')}
+              className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            >
+              Configure
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!expiryPrefs.enabled && !googleAccessToken) {
+                  openWorkspace('calendar');
+                  notify('Sign in with Google to enable automatic expiry reminders.', 'neutral');
+                  return;
+                }
+                const next = { ...expiryPrefs, enabled: !expiryPrefs.enabled };
+                setExpiryPrefs(next);
+                saveExpiryReminderSettings(profile?.id, next);
+                notify(
+                  next.enabled
+                    ? 'Automatic Google Calendar expiry reminders turned on.'
+                    : 'Automatic Google Calendar expiry reminders turned off.',
+                  'success'
+                );
+              }}
+              className={`h-9 px-3.5 rounded-lg text-xs font-medium border transition-colors ${
+                expiryPrefs.enabled
+                  ? 'bg-[#e7f3ee] dark:bg-[#132b23] border-[#0e6f4e]/40 text-[#0e6f4e] dark:text-[#2bb584]'
+                  : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
+              }`}
+            >
+              {expiryPrefs.enabled ? 'On' : 'Off'}
+            </button>
+          </div>
         </div>
         <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -297,7 +421,9 @@ export function SettingsScreen() {
               Telegram one-time link code
             </div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">
-              Send this code to your shop Telegram bot for floor alerts
+              {isOwner
+                ? 'Send this code to your shop Telegram bot for floor alerts'
+                : 'Owner-only setting'}
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -306,14 +432,16 @@ export function SettingsScreen() {
                 {settings.telegramCode}
               </span>
             )}
-            <button
-              type="button"
-              onClick={generateTelegramCode}
-              className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              {settings.telegramCode ? 'New code' : 'Generate code'}
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={generateTelegramCode}
+                className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {settings.telegramCode ? 'New code' : 'Generate code'}
+              </button>
+            )}
           </div>
         </div>
       </section>

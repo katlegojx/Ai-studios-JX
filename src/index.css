@@ -85,6 +85,21 @@ html[data-motion="off"] *::after {
   animation: merchant-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes scan-sweep {
+  0%, 100% {
+    transform: translateY(-38px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(38px);
+    opacity: 1;
+  }
+}
+
+.animate-scan-line {
+  animation: scan-sweep 2.1s ease-in-out infinite;
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }

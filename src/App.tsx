@@ -3,6 +3,8 @@ import { AppShell } from './components/layout/AppShell';
 import { ScanModal } from './components/modals/ScanModal';
 import { ProductSheet } from './components/modals/ProductSheet';
 import { SpecGeneratorModal } from './components/modals/SpecGeneratorModal';
+import { WorkspaceModal } from './components/modals/WorkspaceModal';
+import { ExpiryCalendarAutoSync } from './components/modals/ExpiryCalendarAutoSync';
 import { ToastStack } from './components/ui/ToastStack';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { TodayScreen } from './components/screens/TodayScreen';
@@ -51,6 +53,8 @@ function AppRouter() {
       <ScanModal />
       <ProductSheet />
       <SpecGeneratorModal open={specToolOpen} onClose={() => setSpecToolOpen(false)} />
+      <WorkspaceModal />
+      <ExpiryCalendarAutoSync />
       <ToastStack />
     </AppShell>
   );

@@ -28,10 +28,15 @@ const ACTION_TARGETS: SearchJumpTarget[] = [
   { type: 'action', id: 'a-export', label: 'Export report CSV', sublabel: 'Go to Report screen', screen: 'report', action: 'export' },
   { type: 'action', id: 'a-invite', label: 'Invite staff member', sublabel: 'Create one-time invite code', screen: 'team', action: 'invite' },
   { type: 'action', id: 'a-spec', label: 'Spec analyzer & code generator', sublabel: 'Find gaps and generate boilerplate', screen: 'progress' },
+  { type: 'action', id: 'a-ws-calendar', label: 'Google Calendar', sublabel: 'View or schedule shop events', screen: 'today' },
+  { type: 'action', id: 'a-ws-gmail', label: 'Gmail', sublabel: 'Read or send supplier emails', screen: 'report' },
+  { type: 'action', id: 'a-ws-sheets', label: 'Google Sheets', sublabel: 'Browse or sync stock sheets', screen: 'stock' },
+  { type: 'action', id: 'a-ws-docs', label: 'Google Docs', sublabel: 'View, create, or append shop docs', screen: 'progress' },
+  { type: 'action', id: 'a-ws-tasks', label: 'Google Tasks', sublabel: 'Manage Google checklist tasks', screen: 'today' },
 ];
 
 export function GlobalSearch() {
-  const { products, navigate, openProduct, setScanOpen, setSpecToolOpen } = useApp();
+  const { products, navigate, openProduct, setScanOpen, setSpecToolOpen, openWorkspace } = useApp();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -104,6 +109,16 @@ export function GlobalSearch() {
       openProduct(item.productId, 'view');
     } else if (item.id === 'a-spec') {
       setSpecToolOpen(true);
+    } else if (item.id === 'a-ws-calendar') {
+      openWorkspace('calendar');
+    } else if (item.id === 'a-ws-gmail') {
+      openWorkspace('gmail');
+    } else if (item.id === 'a-ws-sheets') {
+      openWorkspace('sheets');
+    } else if (item.id === 'a-ws-docs') {
+      openWorkspace('docs');
+    } else if (item.id === 'a-ws-tasks') {
+      openWorkspace('tasks');
     } else if (item.action === 'scan') {
       setScanOpen(true);
     } else {

@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Plus, ScanBarcode, Search } from 'lucide-react';
+import { ClipboardCheck, Plus, ScanBarcode, Search, Sheet } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { computeAuditSummary, loadStockAuditSession } from '../../lib/stockAuditStorage';
+import { StockAuditPanel } from '../stock/StockAuditPanel';
+import { InstantBarcodeSearch } from '../stock/InstantBarcodeSearch';
 import {
   daysLeftFromExpiry,
   expiryTier,
@@ -21,15 +24,27 @@ export function StockScreen() {
     reloadAllData,
     products,
     store,
+    profile,
     openProduct,
     openAddWithPrefill,
     setScanOpen,
+    openWorkspace,
+    hasMoreProducts,
+    loadingMoreProducts,
+    loadMoreProducts,
   } = useApp();
 
+  const [viewMode, setViewMode] = useState<'list' | 'audit'>('list');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sort, setSort] = useState<StockSort>('expiry');
+
+  const auditCheckedCount = useMemo(() => {
+    const sess = loadStockAuditSession(store?.id || 'sediba-spar-express', profile?.id);
+    const s = computeAuditSummary(products, sess);
+    return s.total - s.pending;
+  }, [products, store?.id, profile?.id, viewMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const categories = useMemo(() => {
     const fromProducts = products.map((p) => p.category).filter(Boolean);
@@ -71,6 +86,10 @@ export function StockScreen() {
     return <ErrorState message={dataError || 'Could not load stock list.'} onRetry={reloadAllData} />;
   }
 
+  if (viewMode === 'audit') {
+    return <StockAuditPanel onBackToStock={() => setViewMode('list')} />;
+  }
+
   return (
     <div className="space-y-5 animate-merchant-in">
       {/* Header — ONE primary button (Add product) */}
@@ -83,7 +102,23 @@ export function StockScreen() {
             Stock
           </h1>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('audit')}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums"
+          >
+            <ClipboardCheck className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
+            {auditCheckedCount > 0 ? `Audit (${auditCheckedCount}/${products.length})` : 'Audit'}
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('sheets')}
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Sheet className="w-4 h-4" />
+            Sheets
+          </button>
           <button
             type="button"
             onClick={() => setScanOpen(true)}
@@ -332,6 +367,19 @@ export function StockScreen() {
               </tbody>
             </table>
           </div>
+
+          {hasMoreProducts && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={loadingMoreProducts}
+                onClick={() => void loadMoreProducts()}
+                className="h-10 px-5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+              >
+                {loadingMoreProducts ? 'Loading more products...' : 'Load more products'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

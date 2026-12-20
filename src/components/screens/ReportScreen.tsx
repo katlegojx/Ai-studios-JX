@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  Area,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
+  ComposedChart,
+  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -10,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download } from 'lucide-react';
+import { Download, Mail } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import {
   daysLeftFromExpiry,
@@ -23,6 +27,17 @@ import { EmptyState, ErrorState, LoadingSkeleton } from '../ui/StatePanel';
 const CHART_PALETTE_LIGHT = ['#0e6f4e', '#2563eb', '#d97706', '#dc2626', '#7c3aed'];
 const CHART_PALETTE_DARK = ['#2bb584', '#60a5fa', '#fbbf24', '#f87171', '#a78bfa'];
 
+function toLocalISODate(input: string): string | null {
+  if (!input) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(input)) return input;
+  const d = new Date(input);
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function ReportScreen() {
   const {
     dataStatus,
@@ -32,11 +47,18 @@ export function ReportScreen() {
     wasteEvents,
     productEvents,
     notify,
+    openWorkspace,
+    hasMoreWasteEvents,
+    loadingMoreWasteEvents,
+    loadMoreWasteEvents,
+    store,
   } = useApp();
 
   const [period, setPeriod] = useState<7 | 30 | 90>(30);
+  const [trendMode, setTrendMode] = useState<'units' | 'value'>('units');
   const isDark =
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+    typeof document !== 'undefined' &&
+    (store?.settings.theme === 'dark' || document.documentElement.classList.contains('dark'));
   const palette = isDark ? CHART_PALETTE_DARK : CHART_PALETTE_LIGHT;
 
   const axisColor = isDark ? '#8fa09a' : '#54605b';
@@ -108,6 +130,59 @@ export function ReportScreen() {
       return { week: w === 0 ? 'Week 1' : `Week ${w + 1}`, units };
     });
 
+    // 30-day daily waste & expiring stock trends (always anchored to last 30 days)
+    const wasteByDay = new Map<string, { qty: number; value: number }>();
+    wasteEvents.forEach((w) => {
+      const key = toLocalISODate(w.when);
+      if (!key) return;
+      const cur = wasteByDay.get(key) || { qty: 0, value: 0 };
+      wasteByDay.set(key, { qty: cur.qty + w.qty, value: cur.value + w.value });
+    });
+
+    const expiringByDay = new Map<string, { qty: number; value: number }>();
+    products.forEach((p) => {
+      if (p.quantity <= 0 || !p.expiry_date) return;
+      const key = toLocalISODate(p.expiry_date);
+      if (!key) return;
+      const unit = p.marked_down && p.markdown_price !== undefined ? p.markdown_price : p.price;
+      const cur = expiringByDay.get(key) || { qty: 0, value: 0 };
+      expiringByDay.set(key, {
+        qty: cur.qty + p.quantity,
+        value: cur.value + p.quantity * unit,
+      });
+    });
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const trend30d = Array.from({ length: 30 }, (_, idx) => {
+      const d = new Date(today);
+      d.setDate(today.getDate() - (29 - idx));
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
+      const waste = wasteByDay.get(key) || { qty: 0, value: 0 };
+      const exp = expiringByDay.get(key) || { qty: 0, value: 0 };
+      return {
+        dateKey: key,
+        label,
+        wasteQty: waste.qty,
+        wasteValue: Number(waste.value.toFixed(2)),
+        expiringQty: exp.qty,
+        expiringValue: Number(exp.value.toFixed(2)),
+      };
+    });
+
+    const trend30dTotals = trend30d.reduce(
+      (acc, pt) => ({
+        wasteQty: acc.wasteQty + pt.wasteQty,
+        wasteValue: acc.wasteValue + pt.wasteValue,
+        expiringQty: acc.expiringQty + pt.expiringQty,
+        expiringValue: acc.expiringValue + pt.expiringValue,
+      }),
+      { wasteQty: 0, wasteValue: 0, expiringQty: 0, expiringValue: 0 }
+    );
+
     return {
       stockValue,
       markdownSavings,
@@ -120,6 +195,8 @@ export function ReportScreen() {
       weeks,
       slowestSellers,
       periodWaste,
+      trend30d,
+      trend30dTotals,
     };
   }, [period, productEvents, products, wasteEvents]);
 
@@ -178,6 +255,25 @@ export function ReportScreen() {
           </div>
           <button
             type="button"
+            onClick={() =>
+              openWorkspace('gmail', {
+                emailSubject: `SEDIBA SPAR EXPRESS — ${period}-day stock & waste report`,
+                emailBody: [
+                  `Summary (last ${period} days):`,
+                  `- Stock value: ${formatZAR(metrics.stockValue)}`,
+                  `- Markdown savings: ${formatZAR(metrics.markdownSavings)}`,
+                  `- Waste value: ${formatZAR(metrics.wasteValue)} (${metrics.itemsBinned} units binned)`,
+                  `- Expiring this week: ${metrics.expiriesThisWeek} units`,
+                ].join('\n'),
+              })
+            }
+            className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Mail className="w-4 h-4" />
+            Email
+          </button>
+          <button
+            type="button"
             onClick={handleExport}
             className="h-10 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
@@ -213,13 +309,135 @@ export function ReportScreen() {
         ))}
       </section>
 
-      {products.length === 0 ? (
+      {products.length === 0 && wasteEvents.length === 0 ? (
         <EmptyState
           title="No stock data to report yet"
           description="Add stock lines or load sample data on the Today screen to populate owner charts."
         />
       ) : (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Full-width 30-day Waste & Expiring Stock Trend */}
+          <div className="lg:col-span-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-5">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  Waste &amp; expiring stock trends
+                </h2>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
+                  Past 30 days · Waste:{' '}
+                  <span className="font-medium text-red-600 dark:text-red-400">
+                    {trendMode === 'units'
+                      ? `${metrics.trend30dTotals.wasteQty} units`
+                      : formatZAR(metrics.trend30dTotals.wasteValue)}
+                  </span>{' '}
+                  · Expiring:{' '}
+                  <span className="font-medium text-amber-700 dark:text-amber-400">
+                    {trendMode === 'units'
+                      ? `${metrics.trend30dTotals.expiringQty} units`
+                      : formatZAR(metrics.trend30dTotals.expiringValue)}
+                  </span>
+                </p>
+              </div>
+              <div className="inline-flex p-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 self-start shrink-0">
+                {(
+                  [
+                    ['units', 'Units'],
+                    ['value', 'Value (ZAR)'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTrendMode(mode)}
+                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      trendMode === mode
+                        ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-xs'
+                        : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={metrics.trend30d}
+                  margin={{ top: 8, right: 12, left: trendMode === 'value' ? 4 : -18, bottom: 4 }}
+                >
+                  <defs>
+                    <linearGradient id="expiringAreaFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="5%"
+                        stopColor={isDark ? '#fbbf24' : '#d97706'}
+                        stopOpacity={0.28}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor={isDark ? '#fbbf24' : '#d97706'}
+                        stopOpacity={0.02}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid stroke={gridColor} strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    interval={4}
+                    tick={{ fill: axisColor, fontSize: 11 }}
+                    axisLine={{ stroke: gridColor }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={trendMode === 'value'}
+                    tick={{ fill: axisColor, fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v: number) =>
+                      trendMode === 'value' ? `R${Math.round(v)}` : String(v)
+                    }
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: unknown, name: unknown) => {
+                      const num = Number(value) || 0;
+                      const formatted =
+                        trendMode === 'value' ? formatZAR(num) : `${num} units`;
+                      return [formatted, String(name)];
+                    }}
+                  />
+                  <Legend
+                    wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
+                    iconType="circle"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey={trendMode === 'units' ? 'expiringQty' : 'expiringValue'}
+                    name="Expiring stock"
+                    stroke={isDark ? '#fbbf24' : '#d97706'}
+                    strokeWidth={2}
+                    fill="url(#expiringAreaFill)"
+                    activeDot={{ r: 4 }}
+                  />
+                  <Bar
+                    dataKey={trendMode === 'units' ? 'wasteQty' : 'wasteValue'}
+                    name="Waste logged"
+                    fill={isDark ? '#f87171' : '#dc2626'}
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={14}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+            {metrics.trend30dTotals.wasteQty === 0 &&
+              metrics.trend30dTotals.expiringQty === 0 && (
+                <p className="mt-2 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                  No waste events or stocked expiry dates fell within the past 30 days.
+                </p>
+              )}
+          </div>
+
           {/* Chart 1: Stock value by category (bar when > 5 slices per spec rule) */}
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] p-5">
             <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
@@ -392,6 +610,18 @@ export function ReportScreen() {
                 ))}
               </tbody>
             </table>
+            {hasMoreWasteEvents && (
+              <div className="p-4 border-t border-neutral-100 dark:border-neutral-800 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMoreWasteEvents}
+                  onClick={() => void loadMoreWasteEvents()}
+                  className="h-9 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+                >
+                  {loadingMoreWasteEvents ? 'Loading more entries...' : 'Load more waste entries'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>
