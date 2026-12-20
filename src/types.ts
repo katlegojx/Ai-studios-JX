@@ -117,6 +117,7 @@ export interface TeamInvite {
 export interface Milestone {
   id: string;
   mission: string;
+  mission_id?: string;
   title: string;
   status: MilestoneStatus;
   completed: number;
@@ -173,6 +174,28 @@ export interface FridgeDefinition {
   temperature: string;
   sizes: string[]; // rows down the side
   types: string[]; // columns across the top
+  store_id: string;
+  order: number;
+  updatedAt?: string;
+}
+
+export interface Mission {
+  id: string;
+  name: string;
+  description: string;
+  order: number;
+  store_id: string;
+  updatedAt?: string;
+}
+
+export interface PlanogramCell {
+  id: string;
+  fridge_id: string;
+  row: string;
+  col: string;
+  product_id: string | null;
+  store_id: string;
+  updatedAt?: string;
 }
 
 export type ExpiryTier = 'urgent' | 'warning' | 'normal';

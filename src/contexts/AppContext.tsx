@@ -40,7 +40,9 @@ import {
   buildSampleDeliveries,
   buildSampleHandovers,
   buildSampleMilestones,
+  buildSampleMissions,
   buildSampleOrders,
+  buildSamplePlanogramCells,
   buildSampleProductEvents,
   buildSampleProducts,
   buildSampleSeasonPlans,
@@ -48,6 +50,7 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
   DEFAULT_SIZES,
+  FRIDGES,
   STORE_ID,
   STORE_NAME,
 } from '../lib/constants';
@@ -60,10 +63,13 @@ import {
 import type {
   AppSettings,
   Delivery,
+  FridgeDefinition,
   HandoverNote,
   Milestone,
   MilestoneStatus,
+  Mission,
   OrderDraft,
+  PlanogramCell,
   Product,
   ProductEvent,
   Profile,
@@ -159,6 +165,9 @@ interface AppContextValue {
   teamProfiles: Profile[];
   teamInvites: TeamInvite[];
   milestones: Milestone[];
+  missions: Mission[];
+  fridges: FridgeDefinition[];
+  planogramCells: PlanogramCell[];
   orderDrafts: OrderDraft[];
   deliveries: Delivery[];
   handoverNotes: HandoverNote[];
@@ -328,6 +337,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInvite[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [missions, setMissions] = useState<Mission[]>([]);
+  const [fridges, setFridges] = useState<FridgeDefinition[]>([]);
+  const [planogramCells, setPlanogramCells] = useState<PlanogramCell[]>([]);
   const [orderDrafts, setOrderDrafts] = useState<OrderDraft[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [handoverNotes, setHandoverNotes] = useState<HandoverNote[]>([]);
@@ -439,6 +451,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setWasteEvents(buildSampleWasteEvents('demo-owner'));
     setProductEvents(buildSampleProductEvents('demo-owner'));
     setMilestones(buildSampleMilestones());
+    setMissions(buildSampleMissions());
+    setFridges(FRIDGES);
+    setPlanogramCells(buildSamplePlanogramCells(buildSampleProducts('demo-owner')));
     setDeliveries(buildSampleDeliveries());
     setOrderDrafts(buildSampleOrders());
     setHandoverNotes(buildSampleHandovers('demo-owner'));
@@ -492,7 +507,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? [where('who_uid', '==', activeProfile.id), orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)]
         : [orderBy('when', 'desc'), orderBy(documentId(), 'desc'), limit(EVENTS_PAGE_SIZE)];
 
-      const [storeSnap, prodSnap, wasteSnap, delSnap, ordSnap, prefSnap] = await Promise.all([
+      const [storeSnap, prodSnap, wasteSnap, delSnap, ordSnap, fridgeSnap, missionSnap, cellSnap, prefSnap] = await Promise.all([
         getDoc(storeRef),
         getDocs(
           query(
@@ -517,6 +532,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             limit(OPS_PAGE_SIZE)
           )
         ),
+        getDocs(query(collection(db, 'stores', STORE_ID, 'fridges'), orderBy('order', 'asc'))),
+        getDocs(query(collection(db, 'stores', STORE_ID, 'missions'), orderBy('order', 'asc'))),
+        getDocs(query(collection(db, 'stores', STORE_ID, 'planogram_cells'))),
         getDoc(doc(db, 'users', activeProfile.id, 'preferences', 'calendar')).catch(() => null),
       ]);
 
@@ -536,6 +554,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           seeded: Boolean(d.seeded),
         });
       }
+
+      setFridges(
+        fridgeSnap.empty
+          ? FRIDGES
+          : fridgeSnap.docs.map((ds) => {
+              const x = ds.data();
+              return {
+                id: ds.id,
+                name: String(x.name || ''),
+                zone: String(x.zone || ''),
+                temperature: String(x.temperature || ''),
+                sizes: Array.isArray(x.sizes) ? x.sizes.map(String) : [],
+                types: Array.isArray(x.types) ? x.types.map(String) : [],
+                store_id: STORE_ID,
+                order: Number(x.order ?? 0),
+                updatedAt: timestampToISO(x.updatedAt),
+              };
+            })
+      );
+      setMissions(
+        missionSnap.docs.map((ds) => {
+          const x = ds.data();
+          return {
+            id: ds.id,
+            name: String(x.name || ''),
+            description: String(x.description || ''),
+            order: Number(x.order ?? 0),
+            store_id: STORE_ID,
+            updatedAt: timestampToISO(x.updatedAt),
+          };
+        })
+      );
+      setPlanogramCells(
+        cellSnap.docs.map((ds) => {
+          const x = ds.data();
+          return {
+            id: ds.id,
+            fridge_id: String(x.fridge_id || ''),
+            row: String(x.row || ''),
+            col: String(x.col || ''),
+            product_id: typeof x.product_id === 'string' && x.product_id ? x.product_id : null,
+            store_id: STORE_ID,
+            updatedAt: timestampToISO(x.updatedAt),
+          };
+        })
+      );
 
       if (prefSnap && prefSnap.exists()) {
         const pd = prefSnap.data();
@@ -637,6 +701,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return {
             id: ds.id,
             mission: String(x.mission || ''),
+            mission_id: typeof x.mission_id === 'string' ? x.mission_id : undefined,
             title: String(x.title || ''),
             status: (x.status as MilestoneStatus) || 'waiting',
             completed: Number(x.completed ?? 0),
@@ -1606,6 +1671,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       const who = profile?.name || 'Team Member';
       const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const targetCellId = `${fridgeId}__${row}__${col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+
+      setPlanogramCells((prev) => prev.map((cell) => {
+        if (occupant && cell.fridge_id === fridgeId && cell.row === row && cell.col === col) {
+          return { ...cell, product_id: productId, updatedAt: nowIso };
+        }
+        if (cell.fridge_id === fridgeId && cell.row === row && cell.col === col) {
+          return { ...cell, product_id: productId, updatedAt: nowIso };
+        }
+        if (occupant && cell.product_id === occupant.id) {
+          return { ...cell, product_id: null, updatedAt: nowIso };
+        }
+        if (cell.product_id === productId) {
+          return { ...cell, product_id: null, updatedAt: nowIso };
+        }
+        return cell;
+      }));
 
       setProducts((prev) =>
         prev.map((p) => {
@@ -1621,6 +1703,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (!demoMode && firebaseUser) {
         const batch = writeBatch(db);
+        if (target.planogram_fridge && target.planogram_row && target.planogram_col) {
+          const sourceCellId = `${target.planogram_fridge}__${target.planogram_row}__${target.planogram_col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+          batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', sourceCellId), {
+            id: sourceCellId,
+            fridge_id: target.planogram_fridge,
+            row: target.planogram_row,
+            col: target.planogram_col,
+            product_id: occupant?.id || null,
+            store_id: STORE_ID,
+            updatedAt: serverTimestamp(),
+          });
+        }
         if (occupant) {
           batch.update(doc(db, 'stores', STORE_ID, 'products', occupant.id), {
             planogram_fridge: '',
@@ -1647,6 +1741,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           planogram_fridge: fridgeId.slice(0, 64),
           planogram_row: row.slice(0, 64),
           planogram_col: col.slice(0, 64),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', targetCellId), {
+          id: targetCellId,
+          fridge_id: fridgeId,
+          row,
+          col,
+          product_id: productId,
+          store_id: STORE_ID,
           updatedAt: serverTimestamp(),
         });
         const evtId = makeId('evt');
@@ -1678,13 +1781,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const removePlanogramCell = useCallback(
     async (productId: string) => {
+      const product = products.find((p) => p.id === productId);
+      if (product?.planogram_fridge && product.planogram_row && product.planogram_col) {
+        const cellId = `${product.planogram_fridge}__${product.planogram_row}__${product.planogram_col}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+        setPlanogramCells((prev) => prev.map((cell) =>
+          cell.id === cellId ? { ...cell, product_id: null, updatedAt: new Date().toISOString() } : cell
+        ));
+        if (!demoMode && firebaseUser) {
+          await updateDoc(doc(db, 'stores', STORE_ID, 'planogram_cells', cellId), {
+            product_id: null,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       await updateProduct(
         productId,
         { planogram_fridge: '', planogram_row: '', planogram_col: '' },
         'Removed product from fridge slot'
       );
     },
-    [updateProduct]
+    [demoMode, firebaseUser, products, updateProduct]
   );
 
   const updateMilestone = useCallback(
@@ -1940,6 +2056,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       });
+      buildSampleMissions().forEach((mission) => {
+        batch.set(doc(db, 'stores', STORE_ID, 'missions', mission.id), {
+          ...mission,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      FRIDGES.forEach((fridge) => {
+        batch.set(doc(db, 'stores', STORE_ID, 'fridges', fridge.id), {
+          ...fridge,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      buildSamplePlanogramCells(buildSampleProducts(firebaseUser.uid)).forEach((cell) => {
+        batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', cell.id), {
+          ...cell,
+          updatedAt: serverTimestamp(),
+        });
+      });
       buildSampleDeliveries().forEach((d) => {
         batch.set(doc(db, 'stores', STORE_ID, 'deliveries', d.id), d);
       });
@@ -2016,6 +2150,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       teamProfiles,
       teamInvites,
       milestones,
+      missions,
+      fridges,
+      planogramCells,
       orderDrafts,
       deliveries,
       handoverNotes,
@@ -2102,6 +2239,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       markDeliveryChecked,
       mergeProductStock,
       milestones,
+      missions,
+      fridges,
+      planogramCells,
       navigate,
       needsInvite,
       notify,

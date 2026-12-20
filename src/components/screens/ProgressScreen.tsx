@@ -10,6 +10,7 @@ export function ProgressScreen() {
     dataError,
     reloadAllData,
     milestones,
+    missions,
     updateMilestone,
     setSpecToolOpen,
   } = useApp();
@@ -22,12 +23,13 @@ export function ProgressScreen() {
   const grouped = useMemo(() => {
     const map = new Map<string, Milestone[]>();
     milestones.forEach((m) => {
-      const list = map.get(m.mission) || [];
+      const missionName = missions.find((mission) => mission.id === m.mission_id)?.name || m.mission;
+      const list = map.get(missionName) || [];
       list.push(m);
-      map.set(m.mission, list);
+      map.set(missionName, list);
     });
     return Array.from(map.entries());
-  }, [milestones]);
+  }, [milestones, missions]);
 
   function openNotes(m: Milestone) {
     setActiveMilestone(m);
