@@ -5,7 +5,6 @@ import {
   Package,
   Thermometer,
 } from 'lucide-react';
-import { FRIDGES } from '../../lib/constants';
 import {
   daysLeftFromExpiry,
   expiryTier,
@@ -20,6 +19,7 @@ type FloorFilter = 'all' | 'warning' | 'urgent';
 
 interface StoreFloorPlanProps {
   products: Product[];
+  fridges: FridgeDefinition[];
   onOpenFridgeGrid: (fridgeId: string) => void;
   onOpenProduct: (productId: string) => void;
 }
@@ -60,15 +60,16 @@ function slotColorClass(
 
 export function StoreFloorPlan({
   products,
+  fridges,
   onOpenFridgeGrid,
   onOpenProduct,
 }: StoreFloorPlanProps) {
   const [floorFilter, setFloorFilter] = useState<FloorFilter>('all');
-  const [selectedId, setSelectedId] = useState<string>(FRIDGES[0]?.id || 'dairy-chiller');
+  const [selectedId, setSelectedId] = useState<string>(fridges[0]?.id || 'dairy-chiller');
 
   const bayStatsById = useMemo(() => {
     const map = new Map<string, BayStats>();
-    for (const fridge of FRIDGES) {
+    for (const fridge of fridges) {
       const placed = products
         .filter((p) => p.planogram_fridge === fridge.id)
         .sort((a, b) => daysLeftFromExpiry(a.expiry_date) - daysLeftFromExpiry(b.expiry_date));
@@ -98,7 +99,7 @@ export function StoreFloorPlan({
       });
     }
     return map;
-  }, [products]);
+  }, [fridges, products]);
 
   const unplaced = useMemo(
     () => products.filter((p) => !p.planogram_fridge),
@@ -117,7 +118,7 @@ export function StoreFloorPlan({
     return { urgent, warning, healthy };
   }, [bayStatsById]);
 
-  const activeStats = bayStatsById.get(selectedId) || bayStatsById.get(FRIDGES[0]?.id || '');
+  const activeStats = bayStatsById.get(selectedId) || bayStatsById.get(fridges[0]?.id || '');
 
   function renderBayCard(fridgeId: string, orientation: 'horizontal' | 'vertical') {
     const stats = bayStatsById.get(fridgeId);

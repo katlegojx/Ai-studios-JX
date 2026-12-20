@@ -4,7 +4,9 @@ import type {
   FridgeDefinition,
   HandoverNote,
   Milestone,
+  Mission,
   OrderDraft,
+  PlanogramCell,
   Product,
   ProductEvent,
   Profile,
@@ -62,6 +64,8 @@ export const FRIDGES: FridgeDefinition[] = [
     temperature: '2°C – 4°C',
     sizes: ['2L', '1L', '500ml', '250g', '175g'],
     types: ['Milk', 'Yoghurt', 'Cheese', 'Butter'],
+    store_id: STORE_ID,
+    order: 1,
   },
   {
     id: 'cold-drinks',
@@ -70,6 +74,8 @@ export const FRIDGES: FridgeDefinition[] = [
     temperature: '3°C – 5°C',
     sizes: ['2L', '1.5L', '500ml', '330ml', '250ml'],
     types: ['Soda', 'Juice', 'Water', 'Energy'],
+    store_id: STORE_ID,
+    order: 2,
   },
   {
     id: 'deli-grab',
@@ -78,6 +84,8 @@ export const FRIDGES: FridgeDefinition[] = [
     temperature: '1°C – 4°C',
     sizes: ['500g', '250g', '175g'],
     types: ['Wraps', 'Salads', 'Ready Meals', 'Cut Fruit'],
+    store_id: STORE_ID,
+    order: 3,
   },
   {
     id: 'meat-poultry',
@@ -86,6 +94,8 @@ export const FRIDGES: FridgeDefinition[] = [
     temperature: '0°C – 2°C',
     sizes: ['1kg', '700g', '500g'],
     types: ['Chicken', 'Beef', 'Boerewors', 'Pork'],
+    store_id: STORE_ID,
+    order: 4,
   },
 ];
 
@@ -539,6 +549,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-1',
       mission: 'Shop Launch',
+      mission_id: 'mission-shop-launch',
       title: 'Catalogue chilled & fresh core lines',
       status: 'done',
       completed: 18,
@@ -550,6 +561,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-2',
       mission: 'Shop Launch',
+      mission_id: 'mission-shop-launch',
       title: 'Train floor team on label scanning',
       status: 'doing',
       completed: 3,
@@ -561,6 +573,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-3',
       mission: 'Waste Reduction',
+      mission_id: 'mission-waste-reduction',
       title: 'Morning 2-day markdown walk routine',
       status: 'done',
       completed: 7,
@@ -572,6 +585,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-4',
       mission: 'Waste Reduction',
+      mission_id: 'mission-waste-reduction',
       title: 'Bring weekly expiry bins below R 350',
       status: 'doing',
       completed: 2,
@@ -583,6 +597,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-5',
       mission: 'Planogram & Stock',
+      mission_id: 'mission-planogram-stock',
       title: 'Fill empty cold-run fridge slots',
       status: 'waiting',
       completed: 1,
@@ -594,6 +609,7 @@ export function buildSampleMilestones(): Milestone[] {
     {
       id: 'ms-6',
       mission: 'Team & Controls',
+      mission_id: 'mission-team-controls',
       title: 'Onboard shift managers via invite codes',
       status: 'doing',
       completed: 1,
@@ -603,6 +619,39 @@ export function buildSampleMilestones(): Milestone[] {
       store_id: STORE_ID,
     },
   ];
+}
+
+export function buildSampleMissions(): Mission[] {
+  return [
+    { id: 'mission-shop-launch', name: 'Shop Launch', description: 'Open the shop with core stock and team readiness.', order: 1, store_id: STORE_ID },
+    { id: 'mission-waste-reduction', name: 'Waste Reduction', description: 'Reduce expiry waste and improve markdown routines.', order: 2, store_id: STORE_ID },
+    { id: 'mission-planogram-stock', name: 'Planogram & Stock', description: 'Keep fridges accurately stocked and mapped.', order: 3, store_id: STORE_ID },
+    { id: 'mission-team-controls', name: 'Team & Controls', description: 'Maintain shift coverage and store controls.', order: 4, store_id: STORE_ID },
+  ];
+}
+
+export function buildSamplePlanogramCells(products: Product[]): PlanogramCell[] {
+  const cells: PlanogramCell[] = [];
+  FRIDGES.forEach((fridge) => {
+    fridge.sizes.forEach((row) => {
+      fridge.types.forEach((col) => {
+        const product = products.find((p) =>
+          p.planogram_fridge === fridge.id &&
+          p.planogram_row === row &&
+          p.planogram_col === col
+        );
+        cells.push({
+          id: `${fridge.id}__${row}__${col}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+          fridge_id: fridge.id,
+          row,
+          col,
+          product_id: product?.id || null,
+          store_id: STORE_ID,
+        });
+      });
+    });
+  });
+  return cells;
 }
 
 export function buildSampleDeliveries(): Delivery[] {

@@ -183,6 +183,46 @@ service cloud.firestore {
         && data.when is timestamp;
     }
 
+    function isValidFridge(data, storeId, fridgeId) {
+      return data.keys().hasAll(['id', 'name', 'zone', 'temperature', 'sizes', 'types', 'order', 'store_id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'zone', 'temperature', 'sizes', 'types', 'order', 'store_id', 'updatedAt'])
+        && data.id == fridgeId
+        && isValidId(data.id)
+        && isValidString(data.name, 1, 160)
+        && isValidString(data.zone, 0, 160)
+        && isValidString(data.temperature, 0, 64)
+        && data.sizes is list && data.sizes.size() <= 100
+        && data.types is list && data.types.size() <= 100
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.store_id == storeId
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMission(data, storeId, missionId) {
+      return data.keys().hasAll(['id', 'name', 'description', 'order', 'store_id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'order', 'store_id', 'updatedAt'])
+        && data.id == missionId
+        && isValidId(data.id)
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.description, 0, 1200)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.store_id == storeId
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanogramCell(data, storeId, cellId) {
+      return data.keys().hasAll(['id', 'fridge_id', 'row', 'col', 'product_id', 'store_id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fridge_id', 'row', 'col', 'product_id', 'store_id', 'updatedAt'])
+        && data.id == cellId
+        && isValidId(data.id)
+        && isValidId(data.fridge_id)
+        && isValidString(data.row, 1, 64)
+        && isValidString(data.col, 1, 64)
+        && (data.product_id == null || isValidId(data.product_id))
+        && data.store_id == storeId
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTeamInvite(data, storeId, inviteId) {
       return data.keys().hasAll(['id', 'email', 'role', 'code', 'created_by', 'store_id', 'createdAt'])
         && data.keys().hasOnly(['id', 'email', 'role', 'code', 'used_at', 'used_by', 'created_by', 'store_id', 'createdAt'])
@@ -216,11 +256,12 @@ service cloud.firestore {
 
     function isValidMilestone(data, storeId, milestoneId) {
       return data.keys().hasAll(['id', 'mission', 'title', 'status', 'completed', 'total', 'notes', 'order', 'store_id', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'mission', 'title', 'status', 'completed', 'total', 'notes', 'order', 'store_id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'mission', 'mission_id', 'title', 'status', 'completed', 'total', 'notes', 'order', 'store_id', 'updatedAt'])
         && data.id == milestoneId
         && isValidId(data.id)
         && data.store_id == storeId
         && isValidString(data.mission, 1, 120)
+        && (!('mission_id' in data) || isValidString(data.mission_id, 1, 128))
         && isValidString(data.title, 1, 160)
         && data.status in ['done', 'doing', 'waiting']
         && data.completed is number && data.completed >= 0 && data.completed <= 1000
@@ -502,6 +543,36 @@ service cloud.firestore {
           && incoming().when == request.time
           && isStoreStaffOrAbove(storeId);
         allow update, delete: if false;
+      }
+
+      match /fridges/{fridgeId} {
+        allow get, list: if isStoreStaffOrAbove(storeId);
+        allow create, update: if isStoreOwner(storeId)
+          && isVerified()
+          && isValidId(fridgeId)
+          && isValidFridge(incoming(), storeId, fridgeId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isStoreOwner(storeId) && isValidId(fridgeId);
+      }
+
+      match /missions/{missionId} {
+        allow get, list: if isStoreStaffOrAbove(storeId);
+        allow create, update: if isStoreOwner(storeId)
+          && isVerified()
+          && isValidId(missionId)
+          && isValidMission(incoming(), storeId, missionId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isStoreOwner(storeId) && isValidId(missionId);
+      }
+
+      match /planogram_cells/{cellId} {
+        allow get, list: if isStoreStaffOrAbove(storeId);
+        allow create, update: if isStoreStaffOrAbove(storeId)
+          && isVerified()
+          && isValidId(cellId)
+          && isValidPlanogramCell(incoming(), storeId, cellId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isStoreOwner(storeId) && isValidId(cellId);
       }
 
       // Project & shop milestones

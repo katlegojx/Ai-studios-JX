@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, GripVertical, LayoutGrid, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { FRIDGES } from '../../lib/constants';
 import { daysLeftFromExpiry, expiryTier, formatDaysLeft } from '../../lib/utils';
 import type { FridgeDefinition, Product } from '../../types';
 import { StoreFloorPlan } from '../planogram/StoreFloorPlan';
@@ -14,6 +13,7 @@ export function PlanogramScreen() {
     dataError,
     reloadAllData,
     products,
+    fridges,
     assignPlanogramCell,
     removePlanogramCell,
     openProduct,
@@ -26,8 +26,8 @@ export function PlanogramScreen() {
   const [pickerCell, setPickerCell] = useState<{ row: string; col: string } | null>(null);
 
   const selectedFridge: FridgeDefinition | null = useMemo(
-    () => FRIDGES.find((f) => f.id === selectedFridgeId) || null,
-    [selectedFridgeId]
+    () => fridges.find((f) => f.id === selectedFridgeId) || null,
+    [fridges, selectedFridgeId]
   );
 
   const unplacedProducts = useMemo(
@@ -333,12 +333,13 @@ export function PlanogramScreen() {
       ) : viewMode === 'floor' ? (
         <StoreFloorPlan
           products={products}
+          fridges={fridges}
           onOpenFridgeGrid={(fridgeId) => setSelectedFridgeId(fridgeId)}
           onOpenProduct={(productId) => openProduct(productId, 'view')}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {FRIDGES.map((fridge) => {
+          {fridges.map((fridge) => {
             const totalSlots = fridge.sizes.length * fridge.types.length;
             const placed = products.filter((p) => p.planogram_fridge === fridge.id);
             const urgentCount = placed.filter(
