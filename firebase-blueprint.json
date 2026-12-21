@@ -225,6 +225,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]
+    },
+    "DailyChecklistItem": {
+      "title": "DailyChecklistItem",
+      "description": "Opening or closing shift checklist task scoped to a store date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 32 },
+        "shift": { "type": "string", "enum": ["opening", "closing"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "area": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "order": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "completed_by": { "type": "string", "maxLength": 120 },
+        "completed_by_uid": { "type": "string", "maxLength": 128 },
+        "completed_at": { "type": "string", "maxLength": 40 },
+        "is_custom": { "type": "boolean" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "date", "shift", "label", "area", "order", "completed", "completed_by", "completed_by_uid", "completed_at", "created_by", "store_id", "updatedAt"]
+    },
+    "ChillerTempLog": {
+      "title": "ChillerTempLog",
+      "description": "Cold-room or fridge temperature reading logged by store staff with range status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fridge_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fridge_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "temp_c": { "type": "number" },
+        "target_range": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["nominal", "warning", "critical"] },
+        "note": { "type": "string", "maxLength": 240 },
+        "who": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "who_uid": { "type": "string", "maxLength": 128 },
+        "when": { "type": "string", "format": "date-time" },
+        "store_id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["id", "fridge_id", "fridge_name", "temp_c", "target_range", "status", "note", "who", "who_uid", "when", "store_id"]
     }
   },
   "firestore": {
@@ -279,6 +320,14 @@
     "/stores/{storeId}/season_plans/{planId}": {
       "schema": { "$ref": "#/entities/SeasonPlan" },
       "description": "Seasonal stock planning records."
+    },
+    "/stores/{storeId}/daily_checklist_items/{itemId}": {
+      "schema": { "$ref": "#/entities/DailyChecklistItem" },
+      "description": "Daily opening and closing shift checklist tasks per store date."
+    },
+    "/stores/{storeId}/chiller_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ChillerTempLog" },
+      "description": "Cold-room and chiller temperature logbook entries with automatic out-of-range status."
     }
   }
 }

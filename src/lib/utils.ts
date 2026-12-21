@@ -1,4 +1,4 @@
-import type { ExpiryTier, SoundMode } from '../types';
+import type { ChillerTempStatus, ExpiryTier, SoundMode } from '../types';
 
 export function todayISO(): string {
   const d = new Date();
@@ -285,3 +285,20 @@ export function categoryTint(category: string): string {
   if (c.includes('deli') || c.includes('ready')) return 'bg-orange-100 text-orange-900 dark:bg-orange-950/60 dark:text-orange-200';
   return 'bg-stone-200/70 text-stone-800 dark:bg-stone-800 dark:text-stone-200';
 }
+
+export function evaluateChillerTempStatus(tempC: number, targetRange: string): ChillerTempStatus {
+  const matches = targetRange.match(/-?\d+(?:\.\d+)?/g);
+  if (matches && matches.length >= 2) {
+    const a = Number(matches[0]);
+    const b = Number(matches[1]);
+    const min = Math.min(a, b);
+    const max = Math.max(a, b);
+    if (tempC >= min && tempC <= max) return 'nominal';
+    if (tempC >= min - 1.5 && tempC <= max + 1.5) return 'warning';
+    return 'critical';
+  }
+  if (tempC >= 0 && tempC <= 4) return 'nominal';
+  if (tempC >= -2 && tempC <= 5.5) return 'warning';
+  return 'critical';
+}
+

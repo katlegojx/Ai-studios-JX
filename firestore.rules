@@ -333,6 +333,45 @@ service cloud.firestore {
         && isValidString(data.expected_lift, 1, 64);
     }
 
+    function isValidDailyChecklistItem(data, storeId, itemId) {
+      return data.keys().hasAll(['id', 'date', 'shift', 'label', 'area', 'order', 'completed', 'completed_by', 'completed_by_uid', 'completed_at', 'created_by', 'store_id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'shift', 'label', 'area', 'order', 'completed', 'completed_by', 'completed_by_uid', 'completed_at', 'is_custom', 'created_by', 'store_id', 'updatedAt'])
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.store_id == storeId
+        && isValidId(data.store_id)
+        && isValidString(data.date, 8, 32)
+        && data.shift in ['opening', 'closing']
+        && isValidString(data.label, 1, 160)
+        && isValidString(data.area, 1, 64)
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.completed is bool
+        && isValidString(data.completed_by, 0, 120)
+        && isValidString(data.completed_by_uid, 0, 128)
+        && isValidString(data.completed_at, 0, 40)
+        && (!('is_custom' in data) || data.is_custom is bool)
+        && isValidString(data.created_by, 1, 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChillerLog(data, storeId, logId) {
+      return data.keys().hasAll(['id', 'fridge_id', 'fridge_name', 'temp_c', 'target_range', 'status', 'note', 'who', 'who_uid', 'when', 'store_id'])
+        && data.keys().hasOnly(['id', 'fridge_id', 'fridge_name', 'temp_c', 'target_range', 'status', 'note', 'who', 'who_uid', 'when', 'store_id'])
+        && data.id == logId
+        && isValidId(data.id)
+        && isValidId(data.fridge_id)
+        && isValidString(data.fridge_name, 1, 160)
+        && data.temp_c is number && data.temp_c >= -40 && data.temp_c <= 40
+        && isValidString(data.target_range, 0, 64)
+        && data.status in ['nominal', 'warning', 'critical']
+        && isValidString(data.note, 0, 240)
+        && isValidString(data.who, 1, 120)
+        && data.who_uid == request.auth.uid
+        && data.store_id == storeId
+        && isValidId(data.store_id)
+        && data.when is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Private per-user preferences (never stores OAuth tokens)
     // ---------------------------------------------------------
@@ -634,6 +673,55 @@ service cloud.firestore {
         allow create: if isValidId(storeId) && isValidId(planId) && isVerified() && isValidSeasonPlan(incoming(), storeId, planId) && (isStoreOwner(storeId) || isStoreManager(storeId));
         allow update: if isValidId(storeId) && isValidId(planId) && isVerified() && isValidSeasonPlan(incoming(), storeId, planId) && (isStoreOwner(storeId) || isStoreManager(storeId)) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dates', 'category', 'expected_lift']);
         allow delete: if isValidId(storeId) && isValidId(planId) && isStoreOwner(storeId);
+      }
+
+      // Daily opening & closing shift checklists
+      match /daily_checklist_items/{itemId} {
+        allow get, list: if isStoreStaffOrAbove(storeId);
+        allow create: if isValidId(storeId)
+          && isValidId(itemId)
+          && isVerified()
+          && isValidDailyChecklistItem(incoming(), storeId, itemId)
+          && incoming().created_by == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isStoreStaffOrAbove(storeId)
+          && (
+            (incoming().is_custom == true && (isStoreOwner(storeId) || isStoreManager(storeId)))
+            || (!('is_custom' in incoming()) || incoming().is_custom == false)
+          );
+        allow update: if isValidId(storeId)
+          && isValidId(itemId)
+          && isVerified()
+          && isValidDailyChecklistItem(incoming(), storeId, itemId)
+          && incoming().id == existing().id
+          && incoming().store_id == existing().store_id
+          && incoming().date == existing().date
+          && incoming().shift == existing().shift
+          && incoming().created_by == existing().created_by
+          && incoming().updatedAt == request.time
+          && isStoreStaffOrAbove(storeId)
+          && (
+            isStoreOwner(storeId)
+            || isStoreManager(storeId)
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'completed', 'completed_by', 'completed_by_uid', 'completed_at', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(storeId) && isValidId(itemId) && (isStoreOwner(storeId) || isStoreManager(storeId));
+      }
+
+      // Cold-room & chiller temperature logbook (append-only; owner/manager can delete mistakes)
+      match /chiller_logs/{logId} {
+        allow get: if isValidId(storeId) && isValidId(logId) && isStoreStaffOrAbove(storeId);
+        allow list: if isStoreStaffOrAbove(storeId);
+        allow create: if isValidId(storeId)
+          && isValidId(logId)
+          && isVerified()
+          && isValidChillerLog(incoming(), storeId, logId)
+          && incoming().when == request.time
+          && isStoreStaffOrAbove(storeId);
+        allow update: if false;
+        allow delete: if isValidId(storeId) && isValidId(logId) && (isStoreOwner(storeId) || isStoreManager(storeId));
       }
     }
   }

@@ -25,6 +25,9 @@ import {
 } from 'lucide-react';
 import { HandoverEmailModal } from '../modals/HandoverEmailModal';
 import { MorningBriefingModal } from '../modals/MorningBriefingModal';
+import { ChillerTempLogCard } from '../today/ChillerTempLogCard';
+import { OrderDraftsCard } from '../today/OrderDraftsCard';
+import { ShiftChecklistCard } from '../today/ShiftChecklistCard';
 import { useApp } from '../../contexts/AppContext';
 import { STORE_NAME } from '../../lib/constants';
 import { getRoleCapabilities } from '../../lib/rbac';
@@ -250,17 +253,7 @@ export function TodayScreen() {
               className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584]" />
-              Morning briefing
-            </button>
-          )}
-          {caps.canUseWorkspace && (
-            <button
-              type="button"
-              onClick={() => openWorkspace('calendar')}
-              className="h-10 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <CalendarPlus className="w-4 h-4" />
-              Calendar
+              Briefing
             </button>
           )}
           <button
@@ -446,6 +439,15 @@ export function TodayScreen() {
         )}
       </section>
 
+      {/* Daily Opening & Closing Shift Checklist */}
+      <ShiftChecklistCard />
+
+      {/* Real Cold-Room Temperature Logbook */}
+      <ChillerTempLogCard />
+
+      {/* Owner/Manager Supplier Reorder Drafts (hidden from Staff) */}
+      {caps.isPrivileged && <OrderDraftsCard />}
+
       {/* Task list */}
       <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] overflow-hidden">
         <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
@@ -460,6 +462,16 @@ export function TodayScreen() {
           <div className="flex items-center gap-2">
             {store?.seeded === false && products.length === 0 && (
               <span className="text-xs text-neutral-400">New store</span>
+            )}
+            {caps.canUseWorkspace && (
+              <button
+                type="button"
+                onClick={() => openWorkspace('calendar')}
+                className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                Calendar
+              </button>
             )}
             {caps.canSendHandoverEmail && (
               <button

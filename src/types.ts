@@ -198,6 +198,41 @@ export interface PlanogramCell {
   updatedAt?: string;
 }
 
+export type ChecklistShift = 'opening' | 'closing';
+
+export interface DailyChecklistItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  shift: ChecklistShift;
+  label: string;
+  area: string;
+  order: number;
+  completed: boolean;
+  completed_by: string;
+  completed_by_uid: string;
+  completed_at: string;
+  is_custom?: boolean;
+  created_by: string;
+  store_id: string;
+  updatedAt?: string;
+}
+
+export type ChillerTempStatus = 'nominal' | 'warning' | 'critical';
+
+export interface ChillerTempLog {
+  id: string;
+  fridge_id: string;
+  fridge_name: string;
+  temp_c: number;
+  target_range: string;
+  status: ChillerTempStatus;
+  note: string;
+  who: string;
+  who_uid: string;
+  when: string;
+  store_id: string;
+}
+
 export type ExpiryTier = 'urgent' | 'warning' | 'normal';
 
 export interface SearchJumpTarget {

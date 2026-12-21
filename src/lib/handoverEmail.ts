@@ -7,6 +7,7 @@ import {
   todayISO,
 } from './utils';
 import type {
+  DailyChecklistItem,
   Delivery,
   HandoverNote,
   OrderDraft,
@@ -77,6 +78,7 @@ export function buildShiftHandoverEmail(params: {
   deliveries: Delivery[];
   orderDrafts: OrderDraft[];
   handoverNotes: HandoverNote[];
+  checklistItems?: DailyChecklistItem[];
   customNote?: string;
 }): ShiftHandoverEmailDraft {
   const {
@@ -87,6 +89,7 @@ export function buildShiftHandoverEmail(params: {
     deliveries,
     orderDrafts,
     handoverNotes,
+    checklistItems = [],
     customNote,
   } = params;
 
@@ -213,6 +216,20 @@ export function buildShiftHandoverEmail(params: {
       lines.push('Open tasks:');
       latestNote.open_tasks.forEach((t) => lines.push(`- ${t}`));
     }
+  }
+
+  if (checklistItems.length > 0) {
+    const opening = checklistItems.filter((i) => i.shift === 'opening');
+    const closing = checklistItems.filter((i) => i.shift === 'closing');
+    const openDone = opening.filter((i) => i.completed).length;
+    const closeDone = closing.filter((i) => i.completed).length;
+    lines.push('', 'DAILY SHIFT CHECKLISTS');
+    lines.push(`- Opening checklist: ${openDone}/${opening.length} completed`);
+    lines.push(`- Closing checklist: ${closeDone}/${closing.length} completed`);
+    const remaining = checklistItems.filter((i) => !i.completed);
+    remaining.slice(0, 6).forEach((item) => {
+      lines.push(`- Pending (${item.shift}): ${item.label}`);
+    });
   }
 
   lines.push('', '— Sent via The Merchant');

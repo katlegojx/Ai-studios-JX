@@ -26,6 +26,7 @@ export function HandoverEmailModal({ open, onClose }: HandoverEmailModalProps) {
     deliveries,
     orderDrafts,
     handoverNotes,
+    checklistItems,
     googleAccessToken,
     connectGoogleWorkspace,
     clearWorkspaceToken,
@@ -54,9 +55,10 @@ export function HandoverEmailModal({ open, onClose }: HandoverEmailModalProps) {
         deliveries,
         orderDrafts,
         handoverNotes,
+        checklistItems,
         customNote,
       }),
-    [store, profile, products, wasteEvents, deliveries, orderDrafts, handoverNotes, customNote]
+    [store, profile, products, wasteEvents, deliveries, orderDrafts, handoverNotes, checklistItems, customNote]
   );
 
   useEffect(() => {

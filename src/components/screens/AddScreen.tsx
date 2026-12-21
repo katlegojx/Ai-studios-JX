@@ -1,16 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, ScanBarcode, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Camera, Loader2, ScanBarcode, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { DEFAULT_CATEGORIES, DEFAULT_SIZES } from '../../lib/constants';
-import { addDaysISO, compressImageToDataUrl } from '../../lib/utils';
+import { addDaysISO, compressImageToDataUrl, formatShortDate } from '../../lib/utils';
 
 export function AddScreen() {
   const {
     firebaseUser,
     store,
+    products,
+    fridges,
     addPrefill,
     clearAddPrefill,
     addProduct,
+    openProduct,
     navigate,
     setScanOpen,
     notify,
@@ -28,8 +31,12 @@ export function AddScreen() {
   const [customCategory, setCustomCategory] = useState('');
   const [supplier, setSupplier] = useState('');
   const [quantity, setQuantity] = useState('12');
+  const [lowStockThreshold, setLowStockThreshold] = useState('5');
   const [price, setPrice] = useState('');
   const [expiryDate, setExpiryDate] = useState(addDaysISO(7));
+  const [planogramFridge, setPlanogramFridge] = useState('');
+  const [planogramRow, setPlanogramRow] = useState('');
+  const [planogramCol, setPlanogramCol] = useState('');
 
   const [extracting, setExtracting] = useState(false);
   const [extractStatus, setExtractStatus] = useState<string | null>(null);
@@ -37,6 +44,30 @@ export function AddScreen() {
   const [saving, setSaving] = useState(false);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
+
+  const duplicateProduct = useMemo(() => {
+    const bc = barcode.trim().toLowerCase();
+    if (!bc) return null;
+    return products.find((p) => p.barcode.trim().toLowerCase() === bc) || null;
+  }, [barcode, products]);
+
+  const selectedFridge = useMemo(
+    () => fridges.find((f) => f.id === planogramFridge) || null,
+    [fridges, planogramFridge]
+  );
+
+  const occupiedSlotProduct = useMemo(() => {
+    if (!planogramFridge || !planogramRow || !planogramCol) return null;
+    return (
+      products.find(
+        (p) =>
+          p.planogram_fridge === planogramFridge &&
+          p.planogram_row === planogramRow &&
+          p.planogram_col === planogramCol
+      ) || null
+    );
+  }, [planogramCol, planogramFridge, planogramRow, products]);
 
   useEffect(() => {
     if (!addPrefill) return;
@@ -138,17 +169,21 @@ export function AddScreen() {
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveEntry(addAnother: boolean) {
     setFormError(null);
     const trimmedName = name.trim();
     const qtyNum = Number(quantity);
+    const threshNum = Number(lowStockThreshold);
     if (!trimmedName) {
       setFormError('Product name is required.');
       return;
     }
     if (!Number.isFinite(qtyNum) || qtyNum < 0) {
       setFormError('Enter a valid quantity (0 or more).');
+      return;
+    }
+    if (!Number.isFinite(threshNum) || threshNum < 0) {
+      setFormError('Enter a valid low-stock threshold (0 or more).');
       return;
     }
     if (!expiryDate) {
@@ -158,6 +193,7 @@ export function AddScreen() {
 
     const finalCategory = categoryChoice === '__other__' ? customCategory.trim() || 'Other' : categoryChoice;
     const finalSize = sizeChoice === '__other__' ? customSize.trim() || 'Unit' : sizeChoice;
+    const hasCompleteSlot = Boolean(planogramFridge && planogramRow && planogramCol);
 
     setSaving(true);
     try {
@@ -168,16 +204,41 @@ export function AddScreen() {
         category: finalCategory,
         supplier: supplier.trim(),
         quantity: Math.round(qtyNum),
+        low_stock_threshold: Math.round(threshNum),
         price: Math.max(0, Number(price) || 0),
         expiry_date: expiryDate,
         photo_url: photoUrl,
+        ...(hasCompleteSlot
+          ? {
+              planogram_fridge: planogramFridge,
+              planogram_row: planogramRow,
+              planogram_col: planogramCol,
+            }
+          : {}),
       });
-      navigate('stock');
+      if (addAnother) {
+        setName('');
+        setBarcode('');
+        setPhotoUrl('');
+        setPrice('');
+        setQuantity('12');
+        setPlanogramRow('');
+        setPlanogramCol('');
+        setExtractStatus(null);
+        window.setTimeout(() => nameRef.current?.focus(), 0);
+      } else {
+        navigate('stock');
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not save product.');
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    void saveEntry(false);
   }
 
   return (
@@ -277,6 +338,7 @@ export function AddScreen() {
               Product name *
             </label>
             <input
+              ref={nameRef}
               id="add-name"
               type="text"
               required
@@ -299,6 +361,27 @@ export function AddScreen() {
               placeholder="e.g. 6001299001123"
               className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums"
             />
+            {duplicateProduct && (
+              <div className="mt-2 rounded-lg border border-orange-300 dark:border-orange-800/70 bg-orange-50 dark:bg-orange-950/35 px-3 py-2 text-xs text-orange-900 dark:text-orange-200 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="font-semibold">Barcode already exists:</span>{' '}
+                    <span className="truncate">{duplicateProduct.name}</span>
+                    <div className="text-orange-700 dark:text-orange-300 mt-0.5 tabular-nums">
+                      {duplicateProduct.quantity} units · exp {formatShortDate(duplicateProduct.expiry_date)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openProduct(duplicateProduct.id, 'merge')}
+                  className="text-xs font-semibold text-orange-900 dark:text-orange-100 underline whitespace-nowrap shrink-0"
+                >
+                  Merge stock
+                </button>
+              </div>
+            )}
           </div>
 
           <div>
@@ -402,7 +485,7 @@ export function AddScreen() {
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor="add-expiry" className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">
               Expiry date * (always editable before save)
             </label>
@@ -415,16 +498,100 @@ export function AddScreen() {
               className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums"
             />
           </div>
+
+          <div>
+            <label htmlFor="add-low-stock" className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">
+              Low-stock alert threshold
+            </label>
+            <input
+              id="add-low-stock"
+              type="number"
+              min="0"
+              max="10000"
+              value={lowStockThreshold}
+              onChange={(e) => setLowStockThreshold(e.target.value)}
+              className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] font-mono text-sm tabular-nums"
+            />
+          </div>
+
+          {/* Optional Planogram fridge placement */}
+          <div className="sm:col-span-2 pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-3">
+            <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+              Fridge slot placement (optional)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <select
+                value={planogramFridge}
+                aria-label="Select fridge for placement"
+                onChange={(e) => {
+                  setPlanogramFridge(e.target.value);
+                  setPlanogramRow('');
+                  setPlanogramCol('');
+                }}
+                className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-sm"
+              >
+                <option value="">No slot assigned</option>
+                {fridges.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={planogramRow}
+                disabled={!selectedFridge}
+                aria-label="Select shelf row size"
+                onChange={(e) => setPlanogramRow(e.target.value)}
+                className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-sm disabled:opacity-50"
+              >
+                <option value="">Row / Size...</option>
+                {selectedFridge?.sizes.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={planogramCol}
+                disabled={!selectedFridge}
+                aria-label="Select shelf column type"
+                onChange={(e) => setPlanogramCol(e.target.value)}
+                className="w-full h-11 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-sm disabled:opacity-50"
+              >
+                <option value="">Column / Type...</option>
+                {selectedFridge?.types.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {occupiedSlotProduct && (
+              <p className="text-xs text-orange-700 dark:text-orange-400">
+                Slot currently holds {occupiedSlotProduct.name}. Saving will move it to unplaced stock.
+              </p>
+            )}
+          </div>
         </div>
 
-        {/* Actions: Save (primary) and Cancel (secondary) */}
-        <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-end gap-2.5">
+        {/* Actions: Cancel, Save & add another, and Save (primary) */}
+        <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={() => navigate('stock')}
             className="h-10 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
           >
             Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving || extracting}
+            onClick={() => void saveEntry(true)}
+            className="h-10 px-4 rounded-lg border border-[#0e6f4e]/40 dark:border-[#2bb584]/40 bg-[#e7f3ee]/60 dark:bg-[#132b23]/60 text-sm font-medium text-[#0e6f4e] dark:text-[#2bb584] hover:bg-[#e7f3ee] dark:hover:bg-[#132b23] transition-colors disabled:opacity-60 whitespace-nowrap"
+          >
+            Save &amp; add another
           </button>
           <button
             type="submit"

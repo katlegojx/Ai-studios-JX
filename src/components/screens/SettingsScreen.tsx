@@ -20,7 +20,6 @@ export function SettingsScreen() {
     store,
     effectiveSettings,
     profile,
-    demoMode,
     updateUiPreferences,
     updateSettings,
     updateCategories,

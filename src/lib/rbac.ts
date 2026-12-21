@@ -34,33 +34,33 @@ export const SCREEN_RBAC_MATRIX: ScreenRbacEntry[] = [
     roles: {
       owner: {
         access: 'full',
-        summary: 'Full store overview, financial waste KPI, Morning Briefing & Workspace sync',
+        summary: 'Full store overview, financial waste KPI, Morning Briefing & shift checklists',
         capabilities: [
           'View urgent/7-day expiry alerts & waste value KPI',
-          'Generate AI Morning Briefing & Calendar reminders',
-          'Mark deliveries checked, send order drafts & seed store data',
+          'Run Opening & Closing shift checklists (add, edit & reset items)',
+          'Generate AI Morning Briefing, Calendar reminders, deliveries & order drafts',
         ],
         restrictions: [],
       },
       manager: {
         access: 'full',
-        summary: 'Full opening operations, Morning Briefing & floor task orchestration',
+        summary: 'Full opening/closing operations, Morning Briefing & floor task orchestration',
         capabilities: [
           'View urgent/7-day expiry alerts & waste value KPI',
-          'Generate AI Morning Briefing & Calendar reminders',
-          'Mark deliveries checked, send order drafts & handover email',
+          'Run Opening & Closing shift checklists (add, edit & reset items)',
+          'Generate AI Morning Briefing, deliveries, order drafts & handover email',
         ],
         restrictions: [],
       },
       staff: {
         access: 'limited',
-        summary: 'Full floor expiry alerts, barcode scanning & shelf task execution',
+        summary: 'Floor expiry alerts, shift checklist sign-off, scanning & shelf tasks',
         capabilities: [
-          'Review 48h urgent expiry banner & 14-day expiry outlook',
-          'Scan barcodes, mark deliveries checked & check shelf items',
+          'Complete & sign off Opening and Closing shift checklist tasks',
+          'Review 48h urgent expiry banner, scan barcodes & mark deliveries checked',
         ],
         restrictions: [
-          'Morning Briefing generator, handover email & sample seeding hidden',
+          'Adding/resetting checklist templates, Morning Briefing & handover email hidden',
           'Store-wide waste value (ZAR) replaced with personal shelf-check summary',
         ],
       },
@@ -364,6 +364,7 @@ export interface RoleCapabilities {
   canEditShopLists: boolean;
   canEditDailyEmailSettings: boolean;
   canManageTelegram: boolean;
+  canManageChecklists: boolean;
   // Backend API route gates
   canCallExtractLabel: boolean;
   canCallMorningBriefing: boolean;
@@ -401,6 +402,7 @@ export function getRoleCapabilities(role?: UserRole | null): RoleCapabilities {
     canEditShopLists: isPrivileged,
     canEditDailyEmailSettings: isPrivileged,
     canManageTelegram: isOwner,
+    canManageChecklists: isPrivileged,
     canCallExtractLabel: true,
     canCallMorningBriefing: isPrivileged,
     canCallParseSpec: isPrivileged,

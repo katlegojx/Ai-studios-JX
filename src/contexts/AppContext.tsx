@@ -36,11 +36,14 @@ import {
 } from '../lib/firebase';
 import {
   BOOTSTRAP_OWNER_EMAIL,
+  buildDefaultChecklistItems,
   buildDemoTeamProfiles,
   buildSampleDeliveries,
   buildSampleHandovers,
   buildSampleMilestones,
+  buildSampleMissions,
   buildSampleOrders,
+  buildSamplePlanogramCells,
   buildSampleProductEvents,
   buildSampleProducts,
   buildSampleSeasonPlans,
@@ -48,22 +51,30 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
   DEFAULT_SIZES,
+  FRIDGES,
   STORE_ID,
   STORE_NAME,
 } from '../lib/constants';
 import { getRoleCapabilities } from '../lib/rbac';
 import {
+  evaluateChillerTempStatus,
   makeId,
   makeInviteCode,
   playTone,
   timestampToISO,
+  todayISO,
 } from '../lib/utils';
 import type {
   AppSettings,
+  ChecklistShift,
+  ChillerTempLog,
+  DailyChecklistItem,
   Delivery,
+  FridgeDefinition,
   HandoverNote,
   Milestone,
   MilestoneStatus,
+  Mission,
   OrderDraft,
   Product,
   ProductEvent,
@@ -177,15 +188,19 @@ interface AppContextValue {
   store: Store | null;
   effectiveSettings: AppSettings;
   products: Product[];
+  fridges: FridgeDefinition[];
   productEvents: ProductEvent[];
   wasteEvents: WasteEvent[];
   teamProfiles: Profile[];
   teamInvites: TeamInvite[];
   milestones: Milestone[];
+  missions: Mission[];
   orderDrafts: OrderDraft[];
   deliveries: Delivery[];
   handoverNotes: HandoverNote[];
   seasonPlans: SeasonPlan[];
+  checklistItems: DailyChecklistItem[];
+  chillerLogs: ChillerTempLog[];
 
   // Live sync status
   syncState: SyncState;
@@ -226,6 +241,7 @@ interface AppContextValue {
   mergeProductStock: (id: string, addedQty: number, newExpiry?: string) => Promise<void>;
   markdownProduct: (id: string, markdownPrice: number) => Promise<void>;
   bulkMarkdownProducts: (items: { id: string; markdownPrice: number }[]) => Promise<void>;
+  bulkClearMarkdownProducts: (ids: string[]) => Promise<void>;
   binProduct: (id: string, qty: number, reason: WasteReason) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   assignPlanogramCell: (productId: string, fridgeId: string, row: string, col: string) => Promise<void>;
@@ -238,6 +254,9 @@ interface AppContextValue {
     date: string;
     lines: DeliveryReceiveLine[];
   }) => Promise<void>;
+  createOrderDraft: (supplier: string, lines: string[], date?: string) => Promise<void>;
+  updateOrderDraftStatus: (draftId: string, status: OrderDraft['status']) => Promise<void>;
+  deleteOrderDraft: (draftId: string) => Promise<void>;
   sendOrderDraft: (draftId: string) => Promise<void>;
   createInvite: (email: string, role: 'manager' | 'staff') => Promise<TeamInvite>;
   changeMemberRole: (uid: string, role: UserRole) => Promise<void>;
@@ -247,6 +266,12 @@ interface AppContextValue {
   updateCategories: (categories: string[]) => Promise<void>;
   updateSizes: (sizes: string[]) => Promise<void>;
   addHandoverNote: (input: { shift: string; text: string; open_tasks: string[] }) => Promise<void>;
+  toggleChecklistItem: (itemId: string) => Promise<void>;
+  addChecklistItem: (shift: ChecklistShift, label: string, area: string) => Promise<void>;
+  deleteChecklistItem: (itemId: string) => Promise<void>;
+  resetShiftChecklist: (shift: ChecklistShift) => Promise<void>;
+  addChillerLog: (fridgeId: string, tempC: number, note?: string) => Promise<void>;
+  deleteChillerLog: (logId: string) => Promise<void>;
   seedSampleShopData: () => Promise<void>;
 }
 
@@ -368,15 +393,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [store, setStore] = useState<Store | null>(null);
   const [userUiPrefs, setUserUiPrefs] = useState<Partial<Pick<AppSettings, 'theme' | 'motion' | 'sound'>>>({});
   const [products, setProducts] = useState<Product[]>([]);
+  const [fridges, setFridges] = useState<FridgeDefinition[]>(FRIDGES);
   const [productEvents, setProductEvents] = useState<ProductEvent[]>([]);
   const [wasteEvents, setWasteEvents] = useState<WasteEvent[]>([]);
   const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInvite[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [missions, setMissions] = useState<Mission[]>(() => buildSampleMissions());
   const [orderDrafts, setOrderDrafts] = useState<OrderDraft[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [handoverNotes, setHandoverNotes] = useState<HandoverNote[]>([]);
   const [seasonPlans, setSeasonPlans] = useState<SeasonPlan[]>([]);
+  const [remoteChecklistItems, setRemoteChecklistItems] = useState<DailyChecklistItem[]>([]);
+  const [chillerLogs, setChillerLogs] = useState<ChillerTempLog[]>([]);
+  const persistedChecklistIdsRef = useRef<Set<string>>(new Set());
 
   // Pagination cursors & flags
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
@@ -531,6 +561,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       seeded: true,
     });
     setProducts(buildSampleProducts('demo-owner'));
+    setFridges(FRIDGES);
     setWasteEvents(
       asRole === 'staff'
         ? buildSampleWasteEvents('demo-owner').filter((w) => w.who_uid === chosenProfile.id)
@@ -542,6 +573,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : buildSampleProductEvents('demo-owner')
     );
     setMilestones(buildSampleMilestones());
+    setMissions(buildSampleMissions());
     setDeliveries(buildSampleDeliveries());
     setOrderDrafts(buildSampleOrders());
     setHandoverNotes(
@@ -550,6 +582,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : buildSampleHandovers('demo-owner')
     );
     setSeasonPlans(buildSampleSeasonPlans());
+    const demoCheckDate = todayISO();
+    const demoChecklist = buildDefaultChecklistItems(demoCheckDate, 'demo-owner').map((item, idx) =>
+      item.shift === 'opening' && idx < 2
+        ? {
+            ...item,
+            completed: true,
+            completed_by: idx === 0 ? 'Katlego Josh' : 'Thabo Mokoena',
+            completed_by_uid: idx === 0 ? 'demo-owner' : 'demo-staff',
+            completed_at: new Date(Date.now() - (2 - idx) * 3600000).toISOString(),
+          }
+        : item
+    );
+    persistedChecklistIdsRef.current = new Set(demoChecklist.map((i) => i.id));
+    setRemoteChecklistItems(demoChecklist);
+    setChillerLogs([
+      {
+        id: 'log-demo-dairy',
+        fridge_id: 'dairy-chiller',
+        fridge_name: 'Dairy Chiller',
+        temp_c: 2.8,
+        target_range: '2°C – 4°C',
+        status: 'nominal',
+        note: 'Morning walk check',
+        who: 'Thabo Mokoena',
+        who_uid: 'demo-staff',
+        when: new Date(Date.now() - 2 * 3600000).toISOString(),
+        store_id: STORE_ID,
+      },
+      {
+        id: 'log-demo-meat',
+        fridge_id: 'meat-poultry',
+        fridge_name: 'Fresh Meat & Poultry',
+        temp_c: 1.4,
+        target_range: '0°C – 2°C',
+        status: 'nominal',
+        note: 'Door seal intact',
+        who: 'Katlego Josh',
+        who_uid: 'demo-owner',
+        when: new Date(Date.now() - 3.5 * 3600000).toISOString(),
+        store_id: STORE_ID,
+      },
+    ]);
     setTeamProfiles(asRole === 'staff' ? [chosenProfile] : demoProfiles);
     setTeamInvites([
       {
@@ -833,9 +907,115 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         () => {}
       );
 
+      activeUnsubsRef.current.fridges = onSnapshot(
+        query(
+          collection(db, 'stores', STORE_ID, 'fridges'),
+          orderBy('order', 'asc'),
+          orderBy(documentId(), 'asc'),
+          limit(50)
+        ),
+        { includeMetadataChanges: true },
+        (fridgeSnap) => {
+          recordSnapshotMeta('fridges', fridgeSnap.metadata.hasPendingWrites, fridgeSnap.metadata.fromCache);
+          if (fridgeSnap.empty) {
+            setFridges(FRIDGES);
+          } else {
+            setFridges(
+              fridgeSnap.docs.map((ds) => {
+                const x = ds.data();
+                return {
+                  id: ds.id,
+                  name: String(x.name || ''),
+                  zone: String(x.zone || ''),
+                  temperature: String(x.temperature || ''),
+                  sizes: Array.isArray(x.sizes) ? x.sizes.map(String) : [],
+                  types: Array.isArray(x.types) ? x.types.map(String) : [],
+                  order: Number(x.order ?? 0),
+                  store_id: STORE_ID,
+                  updatedAt: x.updatedAt ? timestampToISO(x.updatedAt) : undefined,
+                };
+              })
+            );
+          }
+        },
+        () => {
+          setFridges(FRIDGES);
+        }
+      );
+
+      activeUnsubsRef.current.checklist = onSnapshot(
+        query(
+          collection(db, 'stores', STORE_ID, 'daily_checklist_items'),
+          where('date', '==', todayISO()),
+          limit(60)
+        ),
+        { includeMetadataChanges: true },
+        (chkSnap) => {
+          recordSnapshotMeta('checklist', chkSnap.metadata.hasPendingWrites, chkSnap.metadata.fromCache);
+          persistedChecklistIdsRef.current = new Set(chkSnap.docs.map((ds) => ds.id));
+          setRemoteChecklistItems(
+            chkSnap.docs.map((ds) => {
+              const x = ds.data();
+              return {
+                id: ds.id,
+                date: String(x.date || todayISO()),
+                shift: x.shift === 'closing' ? 'closing' : 'opening',
+                label: String(x.label || ''),
+                area: String(x.area || 'General'),
+                order: Number(x.order ?? 0),
+                completed: Boolean(x.completed),
+                completed_by: String(x.completed_by || ''),
+                completed_by_uid: String(x.completed_by_uid || ''),
+                completed_at: String(x.completed_at || ''),
+                is_custom: Boolean(x.is_custom),
+                created_by: String(x.created_by || ''),
+                store_id: STORE_ID,
+                updatedAt: x.updatedAt ? timestampToISO(x.updatedAt) : undefined,
+              };
+            })
+          );
+        },
+        () => {}
+      );
+
+      activeUnsubsRef.current.chillerLogs = onSnapshot(
+        query(
+          collection(db, 'stores', STORE_ID, 'chiller_logs'),
+          orderBy('when', 'desc'),
+          orderBy(documentId(), 'desc'),
+          limit(40)
+        ),
+        { includeMetadataChanges: true },
+        (logSnap) => {
+          recordSnapshotMeta('chillerLogs', logSnap.metadata.hasPendingWrites, logSnap.metadata.fromCache);
+          setChillerLogs(
+            logSnap.docs.map((ds) => {
+              const x = ds.data();
+              const status: ChillerTempLog['status'] =
+                x.status === 'critical' ? 'critical' : x.status === 'warning' ? 'warning' : 'nominal';
+              return {
+                id: ds.id,
+                fridge_id: String(x.fridge_id || ''),
+                fridge_name: String(x.fridge_name || ''),
+                temp_c: Number(x.temp_c ?? 0),
+                target_range: String(x.target_range || ''),
+                status,
+                note: String(x.note || ''),
+                who: String(x.who || ''),
+                who_uid: String(x.who_uid || ''),
+                when: timestampToISO(x.when),
+                store_id: STORE_ID,
+              };
+            })
+          );
+        },
+        () => {}
+      );
+
       // Clear lazily loaded slices until visited
       setProductEvents([]);
       setMilestones([]);
+      setMissions(buildSampleMissions());
       setSeasonPlans([]);
       if (isStaff) {
         setTeamProfiles([activeProfile]);
@@ -859,6 +1039,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const ensureMilestonesLoaded = useCallback(async () => {
     if (demoMode || !profile || !firebaseUser || loadedSectionsRef.current.milestones) return;
     loadedSectionsRef.current.milestones = true;
+    activeUnsubsRef.current.missions?.();
+    activeUnsubsRef.current.missions = onSnapshot(
+      query(
+        collection(db, 'stores', STORE_ID, 'missions'),
+        orderBy('order', 'asc'),
+        orderBy(documentId(), 'asc'),
+        limit(50)
+      ),
+      { includeMetadataChanges: true },
+      (missionSnap) => {
+        recordSnapshotMeta('missions', missionSnap.metadata.hasPendingWrites, missionSnap.metadata.fromCache);
+        if (missionSnap.empty) {
+          setMissions(buildSampleMissions());
+        } else {
+          setMissions(
+            missionSnap.docs.map((ds) => {
+              const x = ds.data();
+              return {
+                id: ds.id,
+                name: String(x.name || ''),
+                description: String(x.description || ''),
+                order: Number(x.order ?? 0),
+                store_id: STORE_ID,
+                updatedAt: x.updatedAt ? timestampToISO(x.updatedAt) : undefined,
+              };
+            })
+          );
+        }
+      },
+      () => {
+        setMissions(buildSampleMissions());
+      }
+    );
+
     activeUnsubsRef.current.milestones?.();
     activeUnsubsRef.current.milestones = onSnapshot(
       query(
@@ -876,6 +1090,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return {
               id: ds.id,
               mission: String(x.mission || ''),
+              mission_id: x.mission_id ? String(x.mission_id) : undefined,
               title: String(x.title || ''),
               status: (x.status as MilestoneStatus) || 'waiting',
               completed: Number(x.completed ?? 0),
@@ -1328,11 +1543,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setStore(null);
     setUserUiPrefs({});
     setProducts([]);
+    setFridges(FRIDGES);
     setProductEvents([]);
     setWasteEvents([]);
     setMilestones([]);
+    setMissions(buildSampleMissions());
     setTeamProfiles([]);
     setTeamInvites([]);
+    setRemoteChecklistItems([]);
+    persistedChecklistIdsRef.current = new Set();
     setNeedsInvite(false);
     setActiveScreen('today');
   }, [clearWorkspaceToken, demoMode, exitDemoMode, teardownLiveListeners]);
@@ -1442,13 +1661,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         when: new Date().toISOString(),
         store_id: STORE_ID,
       };
-      setProducts((prev) => [product, ...prev]);
+      setProducts((prev) => {
+        const planFridge = input.planogram_fridge?.trim() || '';
+        const planRow = input.planogram_row?.trim() || '';
+        const planCol = input.planogram_col?.trim() || '';
+        const cleared =
+          planFridge && planRow && planCol
+            ? prev.map((p) =>
+                p.planogram_fridge === planFridge &&
+                p.planogram_row === planRow &&
+                p.planogram_col === planCol
+                  ? { ...p, planogram_fridge: '', planogram_row: '', planogram_col: '' }
+                  : p
+              )
+            : prev;
+        return [product, ...cleared];
+      });
       setProductEvents((prev) => [evt, ...prev]);
 
       if (!demoMode && firebaseUser) {
         const batch = writeBatch(db);
         const prodRef = doc(db, 'stores', STORE_ID, 'products', id);
         const evtRef = doc(db, 'stores', STORE_ID, 'product_events', evtId);
+        const planFridge = input.planogram_fridge?.trim() || '';
+        const planRow = input.planogram_row?.trim() || '';
+        const planCol = input.planogram_col?.trim() || '';
+        const occupant =
+          planFridge && planRow && planCol
+            ? products.find(
+                (p) =>
+                  p.planogram_fridge === planFridge &&
+                  p.planogram_row === planRow &&
+                  p.planogram_col === planCol
+              )
+            : undefined;
+        if (occupant) {
+          batch.update(doc(db, 'stores', STORE_ID, 'products', occupant.id), {
+            planogram_fridge: '',
+            planogram_row: '',
+            planogram_col: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
         batch.set(prodRef, {
           id,
           name: product.name.slice(0, 160),
@@ -1460,7 +1714,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           price: Math.max(0, Math.min(100000, Number(product.price))),
           expiry_date: product.expiry_date.slice(0, 32),
           photo_url: product.photo_url.slice(0, MAX_INLINE_PHOTO_LEN),
-          low_stock_threshold: product.low_stock_threshold ?? 5,
+          low_stock_threshold: Math.max(0, Math.min(10000, Number(product.low_stock_threshold ?? 5))),
+          ...(planFridge ? { planogram_fridge: planFridge.slice(0, 64) } : {}),
+          ...(planRow ? { planogram_row: planRow.slice(0, 64) } : {}),
+          ...(planCol ? { planogram_col: planCol.slice(0, 64) } : {}),
           marked_down: false,
           sold_7d: 0,
           store_id: STORE_ID,
@@ -1491,7 +1748,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notify(`Saved "${product.name}" (${product.quantity} units).`, 'success');
       return product;
     },
-    [demoMode, firebaseUser, notify, profile]
+    [demoMode, firebaseUser, notify, products, profile]
   );
 
   const updateProduct = useCallback(
@@ -1737,6 +1994,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       playTone('success', settingsRef.current.sound);
       notify(`Saved markdown pricing on ${priceMap.size} batch${priceMap.size === 1 ? '' : 'es'}.`, 'success');
+    },
+    [demoMode, firebaseUser, notify, products, profile]
+  );
+
+  const bulkClearMarkdownProducts = useCallback(
+    async (ids: string[]) => {
+      const targets = products.filter((p) => ids.includes(p.id) && p.marked_down).slice(0, 100);
+      if (targets.length === 0) return;
+      const who = profile?.name || 'Team Member';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const nowIso = new Date().toISOString();
+      const targetIds = new Set(targets.map((t) => t.id));
+      const eventsToAdd: ProductEvent[] = targets.map((existing) => ({
+        id: makeId('evt'),
+        product_id: existing.id,
+        product_name: existing.name,
+        type: 'edit',
+        qty: existing.quantity,
+        value: Number((existing.quantity * existing.price).toFixed(2)),
+        reason: 'Cleared markdown pricing (batch update)',
+        who,
+        who_uid: whoUid,
+        when: nowIso,
+        store_id: STORE_ID,
+      }));
+
+      setProducts((prev) =>
+        prev.map((p) =>
+          targetIds.has(p.id)
+            ? { ...p, marked_down: false, markdown_price: p.price, updatedAt: nowIso }
+            : p
+        )
+      );
+      setProductEvents((prev) => [...eventsToAdd, ...prev]);
+
+      if (!demoMode && firebaseUser) {
+        const batch = writeBatch(db);
+        targets.forEach((existing, idx) => {
+          const evt = eventsToAdd[idx];
+          batch.update(doc(db, 'stores', STORE_ID, 'products', existing.id), {
+            marked_down: false,
+            markdown_price: existing.price,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'stores', STORE_ID, 'product_events', evt.id), {
+            id: evt.id,
+            product_id: existing.id,
+            product_name: existing.name.slice(0, 160),
+            type: 'edit',
+            qty: Math.max(0, existing.quantity),
+            value: Math.max(0, evt.value),
+            reason: evt.reason,
+            who: who.slice(0, 120),
+            who_uid: firebaseUser.uid,
+            when: serverTimestamp(),
+            store_id: STORE_ID,
+          });
+        });
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/products`);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify(`Cleared markdown on ${targets.length} item${targets.length === 1 ? '' : 's'}.`, 'neutral');
     },
     [demoMode, firebaseUser, notify, products, profile]
   );
@@ -2224,22 +2547,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [deliveries, demoMode, firebaseUser, notify, products, profile]
   );
 
-  const sendOrderDraft = useCallback(
-    async (draftId: string) => {
+  const createOrderDraft = useCallback(
+    async (supplier: string, lines: string[], date?: string) => {
+      const cleanSupplier = supplier.trim().slice(0, 120);
+      const cleanLines = lines.map((l) => l.trim()).filter(Boolean).slice(0, 30);
+      if (!cleanSupplier || cleanLines.length === 0) {
+        notify('Add a supplier name and at least one line item.', 'error');
+        return;
+      }
+      const draft: OrderDraft = {
+        id: makeId('ord'),
+        supplier: cleanSupplier,
+        lines: cleanLines,
+        status: 'draft',
+        date: (date || todayISO()).slice(0, 32),
+        store_id: STORE_ID,
+      };
+      setOrderDrafts((prev) => [draft, ...prev]);
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/order_drafts/${draft.id}`;
+        try {
+          await setDoc(doc(db, path), draft);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, path);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify(`Created reorder draft for ${cleanSupplier} (${cleanLines.length} line${cleanLines.length === 1 ? '' : 's'}).`, 'success');
+    },
+    [demoMode, firebaseUser, notify]
+  );
+
+  const updateOrderDraftStatus = useCallback(
+    async (draftId: string, status: OrderDraft['status']) => {
       setOrderDrafts((prev) =>
-        prev.map((o) => (o.id === draftId ? { ...o, status: 'sent' } : o))
+        prev.map((o) => (o.id === draftId ? { ...o, status } : o))
       );
       if (!demoMode && firebaseUser) {
         const path = `stores/${STORE_ID}/order_drafts/${draftId}`;
         try {
-          await updateDoc(doc(db, path), { status: 'sent' });
+          await updateDoc(doc(db, path), { status });
         } catch (err) {
           handleFirestoreError(err, OperationType.UPDATE, path);
         }
       }
-      notify('Order draft marked as sent.', 'success');
+      notify(`Order draft marked as ${status}.`, 'success');
     },
     [demoMode, firebaseUser, notify]
+  );
+
+  const deleteOrderDraft = useCallback(
+    async (draftId: string) => {
+      if (!getRoleCapabilities(profile?.role).isPrivileged) {
+        notify('Only managers and owners can delete order drafts.', 'error');
+        return;
+      }
+      setOrderDrafts((prev) => prev.filter((o) => o.id !== draftId));
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/order_drafts/${draftId}`;
+        try {
+          await deleteDoc(doc(db, path));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, path);
+        }
+      }
+      notify('Removed order draft.', 'neutral');
+    },
+    [demoMode, firebaseUser, notify, profile?.role]
+  );
+
+  const sendOrderDraft = useCallback(
+    async (draftId: string) => {
+      await updateOrderDraftStatus(draftId, 'sent');
+    },
+    [updateOrderDraftStatus]
   );
 
   const createInvite = useCallback(
@@ -2343,6 +2724,302 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [demoMode, firebaseUser, notify, profile?.name, profile?.id]
   );
+
+  const checklistItems = useMemo<DailyChecklistItem[]>(() => {
+    const today = todayISO();
+    const defaults = buildDefaultChecklistItems(today, firebaseUser?.uid || profile?.id || 'system');
+    const byId = new Map<string, DailyChecklistItem>();
+    defaults.forEach((item) => byId.set(item.id, item));
+    remoteChecklistItems
+      .filter((item) => item.date === today)
+      .forEach((item) => byId.set(item.id, item));
+    return Array.from(byId.values()).sort((a, b) => {
+      if (a.shift !== b.shift) return a.shift === 'opening' ? -1 : 1;
+      if (a.order !== b.order) return a.order - b.order;
+      return a.id.localeCompare(b.id);
+    });
+  }, [firebaseUser?.uid, profile?.id, remoteChecklistItems]);
+
+  const toggleChecklistItem = useCallback(
+    async (itemId: string) => {
+      const target = checklistItems.find((i) => i.id === itemId);
+      if (!target) return;
+      const nextCompleted = !target.completed;
+      const who = profile?.name || 'Team Member';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const nowIso = new Date().toISOString();
+
+      const updated: DailyChecklistItem = {
+        ...target,
+        completed: nextCompleted,
+        completed_by: nextCompleted ? who : '',
+        completed_by_uid: nextCompleted ? whoUid : '',
+        completed_at: nextCompleted ? nowIso : '',
+        updatedAt: nowIso,
+      };
+
+      setRemoteChecklistItems((prev) => {
+        const exists = prev.some((p) => p.id === itemId);
+        return exists ? prev.map((p) => (p.id === itemId ? updated : p)) : [...prev, updated];
+      });
+
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/daily_checklist_items/${itemId}`;
+        try {
+          if (persistedChecklistIdsRef.current.has(itemId)) {
+            await updateDoc(doc(db, path), {
+              completed: nextCompleted,
+              completed_by: updated.completed_by.slice(0, 120),
+              completed_by_uid: updated.completed_by_uid.slice(0, 128),
+              completed_at: updated.completed_at.slice(0, 40),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            persistedChecklistIdsRef.current.add(itemId);
+            await setDoc(doc(db, path), {
+              id: itemId,
+              date: updated.date,
+              shift: updated.shift,
+              label: updated.label.slice(0, 160),
+              area: updated.area.slice(0, 64),
+              order: updated.order,
+              completed: nextCompleted,
+              completed_by: updated.completed_by.slice(0, 120),
+              completed_by_uid: updated.completed_by_uid.slice(0, 128),
+              completed_at: updated.completed_at.slice(0, 40),
+              is_custom: Boolean(updated.is_custom),
+              created_by: firebaseUser.uid,
+              store_id: STORE_ID,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        }
+      }
+
+      if (nextCompleted) {
+        playTone('success', settingsRef.current.sound);
+      }
+    },
+    [checklistItems, demoMode, firebaseUser, profile?.id, profile?.name]
+  );
+
+  const addChecklistItem = useCallback(
+    async (shift: ChecklistShift, label: string, area: string) => {
+      if (!getRoleCapabilities(profile?.role).canManageChecklists) {
+        notify('Only managers and owners can add custom shift checklist tasks.', 'error');
+        return;
+      }
+      const cleanLabel = label.trim().slice(0, 160);
+      if (!cleanLabel) return;
+      const cleanArea = (area.trim() || 'General').slice(0, 64);
+      const date = todayISO();
+      const id = makeId(`chk-${shift}`);
+      const shiftItems = checklistItems.filter((i) => i.shift === shift);
+      const nextOrder = shiftItems.reduce((max, i) => Math.max(max, i.order), 0) + 1;
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const nowIso = new Date().toISOString();
+
+      const item: DailyChecklistItem = {
+        id,
+        date,
+        shift,
+        label: cleanLabel,
+        area: cleanArea,
+        order: nextOrder,
+        completed: false,
+        completed_by: '',
+        completed_by_uid: '',
+        completed_at: '',
+        is_custom: true,
+        created_by: whoUid,
+        store_id: STORE_ID,
+        updatedAt: nowIso,
+      };
+
+      setRemoteChecklistItems((prev) => [...prev, item]);
+
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/daily_checklist_items/${id}`;
+        persistedChecklistIdsRef.current.add(id);
+        try {
+          await setDoc(doc(db, path), {
+            id,
+            date,
+            shift,
+            label: cleanLabel,
+            area: cleanArea,
+            order: nextOrder,
+            completed: false,
+            completed_by: '',
+            completed_by_uid: '',
+            completed_at: '',
+            is_custom: true,
+            created_by: firebaseUser.uid,
+            store_id: STORE_ID,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, path);
+        }
+      }
+
+      playTone('success', settingsRef.current.sound);
+      notify(`Added to ${shift} checklist.`, 'success');
+    },
+    [checklistItems, demoMode, firebaseUser, notify, profile?.id, profile?.role]
+  );
+
+  const deleteChecklistItem = useCallback(
+    async (itemId: string) => {
+      if (!getRoleCapabilities(profile?.role).canManageChecklists) {
+        notify('Only managers and owners can remove custom shift checklist tasks.', 'error');
+        return;
+      }
+      setRemoteChecklistItems((prev) => prev.filter((i) => i.id !== itemId));
+      if (!demoMode && firebaseUser && persistedChecklistIdsRef.current.has(itemId)) {
+        const path = `stores/${STORE_ID}/daily_checklist_items/${itemId}`;
+        persistedChecklistIdsRef.current.delete(itemId);
+        try {
+          await deleteDoc(doc(db, path));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, path);
+        }
+      }
+      notify('Removed custom checklist task.', 'neutral');
+    },
+    [demoMode, firebaseUser, notify, profile?.role]
+  );
+
+  const resetShiftChecklist = useCallback(
+    async (shift: ChecklistShift) => {
+      if (!getRoleCapabilities(profile?.role).canManageChecklists) {
+        notify('Only managers and owners can reset a shift checklist.', 'error');
+        return;
+      }
+      const completedInShift = checklistItems.filter((i) => i.shift === shift && i.completed);
+      if (completedInShift.length === 0) return;
+
+      const nowIso = new Date().toISOString();
+      const targetIds = new Set(completedInShift.map((i) => i.id));
+      setRemoteChecklistItems((prev) =>
+        prev.map((i) =>
+          targetIds.has(i.id)
+            ? { ...i, completed: false, completed_by: '', completed_by_uid: '', completed_at: '', updatedAt: nowIso }
+            : i
+        )
+      );
+
+      if (!demoMode && firebaseUser) {
+        const persistedTargets = completedInShift.filter((i) => persistedChecklistIdsRef.current.has(i.id));
+        if (persistedTargets.length > 0) {
+          const batch = writeBatch(db);
+          persistedTargets.forEach((item) => {
+            batch.update(doc(db, 'stores', STORE_ID, 'daily_checklist_items', item.id), {
+              completed: false,
+              completed_by: '',
+              completed_by_uid: '',
+              completed_at: '',
+              updatedAt: serverTimestamp(),
+            });
+          });
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/daily_checklist_items`);
+          }
+        }
+      }
+
+      notify(`Reset ${shift} checklist for a fresh sign-off.`, 'neutral');
+    },
+    [checklistItems, demoMode, firebaseUser, notify, profile?.role]
+  );
+
+  const addChillerLog = useCallback(
+    async (fridgeId: string, tempC: number, note = '') => {
+      const fridge = fridges.find((f) => f.id === fridgeId);
+      if (!fridge) {
+        notify('Select a valid fridge or cold room.', 'error');
+        return;
+      }
+      if (!Number.isFinite(tempC) || tempC < -40 || tempC > 40) {
+        notify('Enter a valid temperature between -40°C and 40°C.', 'error');
+        return;
+      }
+      const rounded = Number(tempC.toFixed(1));
+      const status = evaluateChillerTempStatus(rounded, fridge.temperature);
+      const who = profile?.name || 'Team Member';
+      const whoUid = firebaseUser?.uid || profile?.id || 'demo-owner';
+      const cleanNote = note.trim().slice(0, 240);
+      const log: ChillerTempLog = {
+        id: makeId('tlog'),
+        fridge_id: fridge.id,
+        fridge_name: fridge.name.slice(0, 160),
+        temp_c: rounded,
+        target_range: fridge.temperature.slice(0, 64),
+        status,
+        note: cleanNote,
+        who: who.slice(0, 120),
+        who_uid: whoUid,
+        when: new Date().toISOString(),
+        store_id: STORE_ID,
+      };
+      setChillerLogs((prev) => [log, ...prev]);
+
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/chiller_logs/${log.id}`;
+        try {
+          await setDoc(doc(db, path), {
+            id: log.id,
+            fridge_id: log.fridge_id,
+            fridge_name: log.fridge_name,
+            temp_c: log.temp_c,
+            target_range: log.target_range,
+            status: log.status,
+            note: log.note,
+            who: log.who,
+            who_uid: firebaseUser.uid,
+            when: serverTimestamp(),
+            store_id: STORE_ID,
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, path);
+        }
+      }
+
+      playTone(status === 'nominal' ? 'success' : 'warn', settingsRef.current.sound);
+      notify(
+        status === 'nominal'
+          ? `Logged ${rounded}°C for ${fridge.name}.`
+          : `Logged ${rounded}°C for ${fridge.name} (${status.toUpperCase()} — outside ${fridge.temperature}).`,
+        status === 'nominal' ? 'success' : 'error'
+      );
+    },
+    [demoMode, firebaseUser, fridges, notify, profile]
+  );
+
+  const deleteChillerLog = useCallback(
+    async (logId: string) => {
+      if (!getRoleCapabilities(profile?.role).isPrivileged) {
+        notify('Only managers and owners can delete temperature logs.', 'error');
+        return;
+      }
+      setChillerLogs((prev) => prev.filter((l) => l.id !== logId));
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/chiller_logs/${logId}`;
+        try {
+          await deleteDoc(doc(db, path));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, path);
+        }
+      }
+      notify('Removed temperature reading.', 'neutral');
+    },
+    [demoMode, firebaseUser, notify, profile?.role]
+  );
+
   const changeMemberRole = useCallback(
     async (uid: string, role: UserRole) => {
       if (!getRoleCapabilities(profile?.role).canChangeMemberRoles) {
@@ -2503,11 +3180,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDataStatus('loading');
     try {
       const batch = writeBatch(db);
-      buildSampleProducts(firebaseUser.uid).forEach((p) => {
+      const sampleProducts = buildSampleProducts(firebaseUser.uid);
+      sampleProducts.forEach((p) => {
         batch.set(doc(db, 'stores', STORE_ID, 'products', p.id), {
           ...p,
           photo_url: (p.photo_url || '').slice(0, MAX_INLINE_PHOTO_LEN),
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      if (profile?.role === 'owner') {
+        FRIDGES.forEach((f) => {
+          batch.set(doc(db, 'stores', STORE_ID, 'fridges', f.id), {
+            ...f,
+            updatedAt: serverTimestamp(),
+          });
+        });
+        buildSampleMissions().forEach((m) => {
+          batch.set(doc(db, 'stores', STORE_ID, 'missions', m.id), {
+            ...m,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+      buildSamplePlanogramCells(sampleProducts).forEach((c) => {
+        batch.set(doc(db, 'stores', STORE_ID, 'planogram_cells', c.id), {
+          ...c,
           updatedAt: serverTimestamp(),
         });
       });
@@ -2602,15 +3300,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       store,
       effectiveSettings,
       products,
+      fridges,
       productEvents,
       wasteEvents,
       teamProfiles,
       teamInvites,
       milestones,
+      missions,
       orderDrafts,
       deliveries,
       handoverNotes,
       seasonPlans,
+      checklistItems,
+      chillerLogs,
       activeScreen,
       navigate,
       scanOpen,
@@ -2642,6 +3344,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mergeProductStock,
       markdownProduct,
       bulkMarkdownProducts,
+      bulkClearMarkdownProducts,
       binProduct,
       deleteProduct,
       assignPlanogramCell,
@@ -2649,6 +3352,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateMilestone,
       markDeliveryChecked,
       receiveDeliveryBatch,
+      createOrderDraft,
+      updateOrderDraftStatus,
+      deleteOrderDraft,
       sendOrderDraft,
       createInvite,
       changeMemberRole,
@@ -2658,11 +3364,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateCategories,
       updateSizes,
       addHandoverNote,
+      toggleChecklistItem,
+      addChecklistItem,
+      deleteChecklistItem,
+      resetShiftChecklist,
+      addChillerLog,
+      deleteChillerLog,
       seedSampleShopData,
     }),
     [
       acceptInviteCode,
       activeScreen,
+      addChecklistItem,
+      addChillerLog,
       addHandoverNote,
       addPrefill,
       addProduct,
@@ -2670,16 +3384,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authError,
       authReady,
       binProduct,
+      bulkClearMarkdownProducts,
       bulkMarkdownProducts,
       changeMemberRole,
+      checklistItems,
+      chillerLogs,
       clearAddPrefill,
       clearWorkspaceToken,
       closeProduct,
       closeWorkspace,
       connectGoogleWorkspace,
       createInvite,
+      createOrderDraft,
       dataError,
       dataStatus,
+      deleteChecklistItem,
+      deleteChillerLog,
+      deleteOrderDraft,
       deleteProduct,
       deliveries,
       demoMode,
@@ -2691,6 +3412,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       enterDemoMode,
       exitDemoMode,
       firebaseUser,
+      fridges,
       googleAccessToken,
       handleScannedBarcode,
       handoverNotes,
@@ -2709,6 +3431,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       markDeliveryChecked,
       mergeProductStock,
       milestones,
+      missions,
       navigate,
       needsInvite,
       notify,
@@ -2729,6 +3452,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reloadAllData,
       removeMember,
       removePlanogramCell,
+      resetShiftChecklist,
       savePreferredCalendarId,
       scanMode,
       scanOpen,
@@ -2744,9 +3468,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       syncState,
       teamInvites,
       teamProfiles,
+      toggleChecklistItem,
       toasts,
       updateCategories,
       updateMilestone,
+      updateOrderDraftStatus,
       updateProduct,
       updateSettings,
       updateSizes,

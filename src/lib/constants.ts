@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  ChecklistShift,
+  DailyChecklistItem,
   Delivery,
   FridgeDefinition,
   HandoverNote,
@@ -764,4 +766,134 @@ export function buildDemoTeamProfiles(): Profile[] {
       last_active: new Date(Date.now() - 95 * 60000).toISOString(),
     },
   ];
+}
+
+export const CHECKLIST_AREAS = [
+  'Cold Chain',
+  'Expiry & Waste',
+  'Markdowns',
+  'Merchandising',
+  'Receiving & Tills',
+  'Hygiene',
+  'Security',
+  'Handover',
+] as const;
+
+export interface ChecklistTemplateItem {
+  key: string;
+  shift: ChecklistShift;
+  label: string;
+  area: string;
+  order: number;
+}
+
+export const OPENING_CHECKLIST_TEMPLATE: ChecklistTemplateItem[] = [
+  {
+    key: 'open-1',
+    shift: 'opening',
+    label: 'Dairy & Deli Chiller temp check (1°C – 4°C)',
+    area: 'Cold Chain',
+    order: 1,
+  },
+  {
+    key: 'open-2',
+    shift: 'opening',
+    label: 'Fresh Meat & Poultry run temp check (0°C – 2°C)',
+    area: 'Cold Chain',
+    order: 2,
+  },
+  {
+    key: 'open-3',
+    shift: 'opening',
+    label: '48h expiry walk & pull overdue or expired stock',
+    area: 'Expiry & Waste',
+    order: 3,
+  },
+  {
+    key: 'open-4',
+    shift: 'opening',
+    label: 'Apply 30% markdown stickers & print reduced tags',
+    area: 'Markdowns',
+    order: 4,
+  },
+  {
+    key: 'open-5',
+    shift: 'opening',
+    label: 'Front milk, wraps & grab-and-go FEFO rotation',
+    area: 'Merchandising',
+    order: 5,
+  },
+  {
+    key: 'open-6',
+    shift: 'opening',
+    label: 'Confirm scheduled morning deliveries & till floats',
+    area: 'Receiving & Tills',
+    order: 6,
+  },
+];
+
+export const CLOSING_CHECKLIST_TEMPLATE: ChecklistTemplateItem[] = [
+  {
+    key: 'close-1',
+    shift: 'closing',
+    label: 'Final deli wrap & bakery end-of-day bin log',
+    area: 'Expiry & Waste',
+    order: 1,
+  },
+  {
+    key: 'close-2',
+    shift: 'closing',
+    label: 'Verify chiller & freezer door seals + night temps',
+    area: 'Cold Chain',
+    order: 2,
+  },
+  {
+    key: 'close-3',
+    shift: 'closing',
+    label: 'Replenish Cold Drinks & Dairy facing from cold room',
+    area: 'Merchandising',
+    order: 3,
+  },
+  {
+    key: 'close-4',
+    shift: 'closing',
+    label: 'Confirm waste receipts logged & lock high-value stock',
+    area: 'Security',
+    order: 4,
+  },
+  {
+    key: 'close-5',
+    shift: 'closing',
+    label: 'Log shift handover notes & open tasks for morning',
+    area: 'Handover',
+    order: 5,
+  },
+  {
+    key: 'close-6',
+    shift: 'closing',
+    label: 'Sanitize deli prep counter & sweep chilled aisles',
+    area: 'Hygiene',
+    order: 6,
+  },
+];
+
+export function buildDefaultChecklistItems(
+  date: string = addDaysISO(0),
+  createdBy = 'system'
+): DailyChecklistItem[] {
+  return [...OPENING_CHECKLIST_TEMPLATE, ...CLOSING_CHECKLIST_TEMPLATE].map((tpl) => ({
+    id: `${date}__${tpl.shift}__${tpl.key}`,
+    date,
+    shift: tpl.shift,
+    label: tpl.label,
+    area: tpl.area,
+    order: tpl.order,
+    completed: false,
+    completed_by: '',
+    completed_by_uid: '',
+    completed_at: '',
+    is_custom: false,
+    created_by: createdBy,
+    store_id: STORE_ID,
+  }));
 }

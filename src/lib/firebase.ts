@@ -24,6 +24,7 @@ function createFirestoreClient(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        experimentalAutoDetectLongPolling: true,
       },
       databaseId
     );
@@ -159,10 +160,8 @@ export async function testConnection(): Promise<void> {
   }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration: client appears offline.');
-    }
+  } catch {
+    // Offline mode or throttled transport falls back to persistentLocalCache silently.
   }
 }
 

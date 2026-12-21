@@ -97,6 +97,23 @@
         { "fieldPath": "who_uid", "order": "ASCENDING" },
         { "fieldPath": "when", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "daily_checklist_items",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "date", "order": "ASCENDING" },
+        { "fieldPath": "order", "order": "ASCENDING" },
+        { "fieldPath": "__name__", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "chiller_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "when", "order": "DESCENDING" },
+        { "fieldPath": "__name__", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

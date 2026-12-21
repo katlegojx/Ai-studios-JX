@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, GripVertical, LayoutGrid, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, GripVertical, LayoutGrid, Map as MapIcon, Plus, Search, Trash2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { daysLeftFromExpiry, expiryTier, formatDaysLeft } from '../../lib/utils';
 import type { FridgeDefinition, Product } from '../../types';
@@ -24,6 +24,8 @@ export function PlanogramScreen() {
   const [viewMode, setViewMode] = useState<'floor' | 'cards'>('floor');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pickerCell, setPickerCell] = useState<{ row: string; col: string } | null>(null);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerScope, setPickerScope] = useState<'unplaced' | 'all'>('unplaced');
 
   const selectedFridge: FridgeDefinition | null = useMemo(
     () => fridges.find((f) => f.id === selectedFridgeId) || null,
@@ -34,6 +36,19 @@ export function PlanogramScreen() {
     () => products.filter((p) => !p.planogram_fridge),
     [products]
   );
+
+  const pickerProducts = useMemo(() => {
+    const base = pickerScope === 'unplaced' ? unplacedProducts : products;
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.toLowerCase().includes(q) ||
+        p.supplier.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+    );
+  }, [pickerQuery, pickerScope, products, unplacedProducts]);
 
   if (dataStatus === 'loading') return <LoadingSkeleton rows={4} />;
   if (dataStatus === 'error') {
@@ -167,7 +182,11 @@ export function PlanogramScreen() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setPickerCell({ row, col })}
+                            onClick={() => {
+                              setPickerQuery('');
+                              setPickerScope(unplacedProducts.length > 0 ? 'unplaced' : 'all');
+                              setPickerCell({ row, col });
+                            }}
                             className="w-full min-h-[82px] rounded-lg border border-dashed border-neutral-200 dark:border-neutral-700/80 hover:border-[#0e6f4e] dark:hover:border-[#2bb584] hover:bg-[#e7f3ee]/40 dark:hover:bg-[#132b23]/40 flex flex-col items-center justify-center text-xs text-neutral-400 dark:text-neutral-500 transition-colors"
                           >
                             <span>Empty</span>
@@ -217,52 +236,103 @@ export function PlanogramScreen() {
           )}
         </section>
 
-        {/* Tap empty cell picker modal (great on phones!) */}
+        {/* Searchable product picker modal */}
         {pickerCell && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
-            <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#151b19] border border-neutral-200 dark:border-neutral-800 max-h-[75vh] flex flex-col overflow-hidden animate-merchant-in">
+            <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#151b19] border border-neutral-200 dark:border-neutral-800 max-h-[80vh] flex flex-col overflow-hidden animate-merchant-in">
               <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     Place product in {pickerCell.row} × {pickerCell.col}
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Choose an existing product line
+                    Search by name, barcode, or supplier
                   </p>
                 </div>
                 <button
                   type="button"
+                  aria-label="Close slot picker"
                   onClick={() => setPickerCell(null)}
-                  className="p-2 text-neutral-500"
+                  className="p-2 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              <div className="px-4 py-3 border-b border-neutral-100 dark:border-neutral-800 space-y-2.5">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Search products..."
+                    aria-label="Search products for slot"
+                    className="w-full h-10 pl-9 pr-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-sm"
+                  />
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-900 w-full">
+                  <button
+                    type="button"
+                    onClick={() => setPickerScope('unplaced')}
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors tabular-nums ${
+                      pickerScope === 'unplaced'
+                        ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-2xs'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    Unplaced ({unplacedProducts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerScope('all')}
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors tabular-nums ${
+                      pickerScope === 'all'
+                        ? 'bg-white dark:bg-[#151b19] text-neutral-900 dark:text-neutral-100 shadow-2xs'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    All stock ({products.length})
+                  </button>
+                </div>
+              </div>
+
               <div className="overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800 p-2">
-                {products.length === 0 ? (
-                  <p className="p-4 text-sm text-neutral-500">No products in stock yet.</p>
+                {pickerProducts.length === 0 ? (
+                  <p className="p-4 text-sm text-center text-neutral-500 dark:text-neutral-400">
+                    {pickerScope === 'unplaced' && !pickerQuery
+                      ? 'All products are already placed. Switch to All stock to move an item.'
+                      : 'No products match that search.'}
+                  </p>
                 ) : (
-                  products.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        void assignPlanogramCell(p.id, selectedFridge.id, pickerCell.row, pickerCell.col);
-                        setPickerCell(null);
-                      }}
-                      className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 text-left"
-                    >
-                      <ProductVisual name={p.name} category={p.category} photoUrl={p.photo_url} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                          {p.name}
+                  pickerProducts.map((p) => {
+                    const currentFridgeName = p.planogram_fridge
+                      ? fridges.find((f) => f.id === p.planogram_fridge)?.name || p.planogram_fridge
+                      : '';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          void assignPlanogramCell(p.id, selectedFridge.id, pickerCell.row, pickerCell.col);
+                          setPickerCell(null);
+                        }}
+                        className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 text-left"
+                      >
+                        <ProductVisual name={p.name} category={p.category} photoUrl={p.photo_url} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                            {p.name}
+                          </div>
+                          <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums truncate">
+                            {p.size || 'Unit'} · {p.quantity} units
+                            {currentFridgeName ? ` · in ${currentFridgeName}` : ''}
+                          </div>
                         </div>
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
-                          {p.size || 'Unit'} · {p.quantity} units
-                        </div>
-                      </div>
-                    </button>
-                  ))
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>
