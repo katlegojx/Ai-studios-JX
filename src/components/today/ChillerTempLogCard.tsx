@@ -1,8 +1,16 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, ThermometerSnowflake, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, ThermometerSnowflake, Trash2 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { getRoleCapabilities } from '../../lib/rbac';
-import { evaluateChillerTempStatus } from '../../lib/utils';
+import { evaluateChillerTempStatus, formatShortDate, todayISO } from '../../lib/utils';
+import type { ChillerTempLog } from '../../types';
+
+function shiftIsoDate(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 function formatReadingTime(iso: string): string {
   if (!iso) return 'Just now';
@@ -35,25 +43,59 @@ function statusClass(status: 'nominal' | 'warning' | 'critical'): string {
 }
 
 export function ChillerTempLogCard() {
-  const { fridges, chillerLogs, addChillerLog, deleteChillerLog, profile } = useApp();
+  const { fridges, chillerLogs, addChillerLog, deleteChillerLog, loadChillerLogsForDate, profile } = useApp();
   const caps = getRoleCapabilities(profile?.role);
+
+  const today = todayISO();
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const [archiveLogs, setArchiveLogs] = useState<ChillerTempLog[]>([]);
+  const [loadingArchive, setLoadingArchive] = useState(false);
 
   const [selectedFridgeId, setSelectedFridgeId] = useState<string>(fridges[0]?.id || 'dairy-chiller');
   const [tempInput, setTempInput] = useState<string>('');
   const [noteInput, setNoteInput] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
+  const isToday = selectedDate === today;
+
+  useEffect(() => {
+    if (isToday) {
+      setArchiveLogs([]);
+      setLoadingArchive(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingArchive(true);
+    void loadChillerLogsForDate(selectedDate)
+      .then((rows) => {
+        if (!cancelled) setArchiveLogs(rows);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingArchive(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isToday, loadChillerLogsForDate, selectedDate]);
+
+  useEffect(() => {
+    if (fridges.length > 0 && !fridges.some((f) => f.id === selectedFridgeId)) {
+      setSelectedFridgeId(fridges[0].id);
+    }
+  }, [fridges, selectedFridgeId]);
+
+  const activeLogs = isToday ? chillerLogs : archiveLogs;
   const activeFridge = fridges.find((f) => f.id === selectedFridgeId) || fridges[0];
 
   const latestByFridge = useMemo(() => {
     const map = new Map<string, (typeof chillerLogs)[number]>();
-    for (const log of chillerLogs) {
+    for (const log of activeLogs) {
       if (!map.has(log.fridge_id)) {
         map.set(log.fridge_id, log);
       }
     }
     return map;
-  }, [chillerLogs]);
+  }, [activeLogs]);
 
   const outOfRangeUnits = useMemo(() => {
     return fridges.filter((f) => {
@@ -98,7 +140,7 @@ export function ChillerTempLogCard() {
             </h2>
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
-            {fridges.length} cold units · {chillerLogs.length} reading{chillerLogs.length === 1 ? '' : 's'} logged
+            {fridges.length} cold units · {loadingArchive ? 'Loading archive...' : `${activeLogs.length} reading${activeLogs.length === 1 ? '' : 's'}${isToday ? ' logged' : ` on ${formatShortDate(selectedDate)}`}`}
           </p>
         </div>
 
@@ -108,6 +150,52 @@ export function ChillerTempLogCard() {
             <span>
               {outOfRangeUnits.length} unit{outOfRangeUnits.length === 1 ? '' : 's'} out of target range
             </span>
+          </div>
+        )}
+      </div>
+
+      {/* Date switcher strip */}
+      <div className="px-5 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/40 dark:bg-[#0d1110]/30 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
+            aria-label="Previous day chiller logs"
+            className="h-8 w-8 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <input
+            type="date"
+            max={today}
+            value={selectedDate}
+            onChange={(e) => {
+              if (e.target.value) setSelectedDate(e.target.value > today ? today : e.target.value);
+            }}
+            aria-label="Chiller log date"
+            className="h-8 px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] font-mono text-xs tabular-nums text-neutral-800 dark:text-neutral-200"
+          />
+          <button
+            type="button"
+            disabled={isToday}
+            onClick={() => setSelectedDate(shiftIsoDate(selectedDate, 1))}
+            aria-label="Next day chiller logs"
+            className="h-8 w-8 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center disabled:opacity-40"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {!isToday && (
+          <div className="flex items-center gap-3 text-xs">
+            <span className="text-neutral-500 dark:text-neutral-400">Viewing archive</span>
+            <button
+              type="button"
+              onClick={() => setSelectedDate(today)}
+              className="font-medium text-[#0e6f4e] dark:text-[#2bb584] hover:underline whitespace-nowrap"
+            >
+              Back to today
+            </button>
           </div>
         )}
       </div>
@@ -140,7 +228,7 @@ export function ChillerTempLogCard() {
                       {statusLabel(latest.status)}
                     </div>
                   </>
-                ) : (
+                ) : isToday ? (
                   <button
                     type="button"
                     onClick={() => setSelectedFridgeId(fridge.id)}
@@ -148,6 +236,8 @@ export function ChillerTempLogCard() {
                   >
                     Log now
                   </button>
+                ) : (
+                  <span className="text-xs text-neutral-400">No reading</span>
                 )}
               </div>
             </div>
@@ -155,7 +245,8 @@ export function ChillerTempLogCard() {
         })}
       </div>
 
-      {/* Quick floor temperature entry form */}
+      {/* Quick floor temperature entry form (only when viewing today) */}
+      {isToday && (
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="px-5 py-4 bg-neutral-50/50 dark:bg-[#0d1110]/40 space-y-3"
@@ -214,15 +305,16 @@ export function ChillerTempLogCard() {
           </p>
         )}
       </form>
+      )}
 
-      {/* Owner/Manager recent history log */}
-      {caps.isPrivileged && chillerLogs.length > 0 && (
+      {/* Owner/Manager history log */}
+      {caps.isPrivileged && activeLogs.length > 0 && (
         <div className="border-t border-neutral-200 dark:border-neutral-800 px-5 py-3">
           <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
-            Recent entries
+            {isToday ? 'Recent entries' : `Entries for ${formatShortDate(selectedDate)}`}
           </p>
           <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-            {chillerLogs.slice(0, 6).map((log) => (
+            {(isToday ? activeLogs.slice(0, 6) : activeLogs).map((log) => (
               <li key={log.id} className="py-2 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0 flex-1">
                   <span className="font-medium text-neutral-900 dark:text-neutral-100">
@@ -244,7 +336,12 @@ export function ChillerTempLogCard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void deleteChillerLog(log.id)}
+                  onClick={() => {
+                    void deleteChillerLog(log.id);
+                    if (!isToday) {
+                      setArchiveLogs((prev) => prev.filter((item) => item.id !== log.id));
+                    }
+                  }}
                   aria-label={`Delete ${log.fridge_name} log from ${formatReadingDate(log.when)}`}
                   className="p-1.5 text-neutral-400 hover:text-red-600 dark:hover:text-red-400 shrink-0"
                 >

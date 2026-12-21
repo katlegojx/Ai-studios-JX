@@ -152,6 +152,7 @@ export interface HandoverNote {
   shift: string;
   text: string;
   open_tasks: string[];
+  completed_tasks?: string[];
   who: string;
   who_uid: string;
   when: string;

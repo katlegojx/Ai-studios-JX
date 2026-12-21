@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BellRing, Calendar, CheckSquare, Code2, FileText, LogOut, Mail, Plus, RefreshCw, Sheet, Volume2, X } from 'lucide-react';
+import { BellRing, Calendar, CheckSquare, ClipboardList, Code2, FileText, LogOut, Mail, MessageSquare, Pencil, Plus, Presentation, RefreshCw, Sheet, ThermometerSnowflake, Trash2, Volume2, X } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { APP_VERSION, STORE_NAME } from '../../lib/constants';
 import {
@@ -10,7 +10,7 @@ import {
 } from '../../lib/expiryReminders';
 import { getRoleCapabilities } from '../../lib/rbac';
 import { playTone, unlockAudioContext } from '../../lib/utils';
-import type { MotionMode, SoundMode, ThemeMode } from '../../types';
+import type { FridgeDefinition, MotionMode, SoundMode, ThemeMode } from '../../types';
 import { SyncStatusBadge } from '../ui/OfflineIndicator';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
 import { RoleMatrixCard } from '../ui/RoleMatrixCard';
@@ -20,6 +20,9 @@ export function SettingsScreen() {
     store,
     effectiveSettings,
     profile,
+    fridges,
+    saveFridge,
+    deleteFridge,
     updateUiPreferences,
     updateSettings,
     updateCategories,
@@ -34,6 +37,17 @@ export function SettingsScreen() {
   const [newCategory, setNewCategory] = useState('');
   const [newSize, setNewSize] = useState('');
   const [showPasswordHelp, setShowPasswordHelp] = useState(false);
+  const [editingFridgeId, setEditingFridgeId] = useState<string | null>(null);
+  const [fridgeForm, setFridgeForm] = useState({
+    id: '',
+    name: '',
+    zone: '',
+    temperature: '2°C – 4°C',
+    sizes: '250ml, 500ml, 1L, 2L',
+    types: 'Full Cream, Low Fat, Flavoured',
+    order: 0,
+  });
+  const [savingFridge, setSavingFridge] = useState(false);
   const [expiryPrefs, setExpiryPrefs] = useState<ExpiryReminderSettings>(() =>
     loadExpiryReminderSettings(profile?.id)
   );
@@ -61,6 +75,62 @@ export function SettingsScreen() {
     const code = `TG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     void updateSettings({ telegramCode: code, telegramLinked: false });
     notify(`Generated Telegram code ${code}.`, 'success');
+  }
+
+  function openNewFridgeForm() {
+    setEditingFridgeId('__new__');
+    setFridgeForm({
+      id: `fridge-${Date.now().toString(36)}`,
+      name: '',
+      zone: '',
+      temperature: '2°C – 4°C',
+      sizes: 'Top, Mid, Lower',
+      types: 'Col 1, Col 2, Col 3',
+      order: fridges.length,
+    });
+  }
+
+  function openEditFridgeForm(f: FridgeDefinition) {
+    setEditingFridgeId(f.id);
+    setFridgeForm({
+      id: f.id,
+      name: f.name,
+      zone: f.zone,
+      temperature: f.temperature,
+      sizes: f.sizes.join(', '),
+      types: f.types.join(', '),
+      order: f.order,
+    });
+  }
+
+  async function handleSaveFridge(e: React.FormEvent) {
+    e.preventDefault();
+    if (!fridgeForm.name.trim() || savingFridge) return;
+    setSavingFridge(true);
+    try {
+      const slug =
+        editingFridgeId && editingFridgeId !== '__new__'
+          ? editingFridgeId
+          : fridgeForm.name
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 48) || fridgeForm.id;
+      await saveFridge({
+        id: slug,
+        name: fridgeForm.name.trim(),
+        zone: fridgeForm.zone.trim(),
+        temperature: fridgeForm.temperature.trim(),
+        sizes: fridgeForm.sizes.split(',').map((s) => s.trim()).filter(Boolean),
+        types: fridgeForm.types.split(',').map((t) => t.trim()).filter(Boolean),
+        order: fridgeForm.order,
+        store_id: store!.id,
+      });
+      setEditingFridgeId(null);
+    } finally {
+      setSavingFridge(false);
+    }
   }
 
   return (
@@ -314,6 +384,166 @@ export function SettingsScreen() {
         </div>
       </section>
 
+      {/* Fridges & cold rooms (owner edits target temperature ranges and units) */}
+      <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <ThermometerSnowflake className="w-4 h-4 text-[#0e6f4e] dark:text-[#2bb584] shrink-0" />
+              <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Fridges &amp; cold rooms ({fridges.length})
+              </h2>
+            </div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              {caps.isOwner
+                ? 'Configure target temperature ranges for chiller logs and shelf planogram units'
+                : 'Read-only cold-room units and target temperature ranges (owner-managed)'}
+            </p>
+          </div>
+          {caps.isOwner && editingFridgeId !== '__new__' && (
+            <button
+              type="button"
+              onClick={openNewFridgeForm}
+              className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
+              Add unit
+            </button>
+          )}
+        </div>
+
+        {caps.isOwner && editingFridgeId && (
+          <form
+            onSubmit={(e) => void handleSaveFridge(e)}
+            className="p-5 space-y-3 bg-neutral-50/60 dark:bg-[#0d1110]/40"
+          >
+            <div className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+              {editingFridgeId === '__new__' ? 'Add fridge or cold room' : `Edit ${fridgeForm.name || 'unit'}`}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
+                Unit name
+                <input
+                  type="text"
+                  required
+                  maxLength={160}
+                  value={fridgeForm.name}
+                  onChange={(e) => setFridgeForm((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="e.g. Dairy Chiller"
+                  className="mt-1 w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100"
+                />
+              </label>
+              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
+                Target range
+                <input
+                  type="text"
+                  required
+                  maxLength={64}
+                  value={fridgeForm.temperature}
+                  onChange={(e) => setFridgeForm((prev) => ({ ...prev, temperature: e.target.value }))}
+                  placeholder="e.g. 2°C – 4°C or -18°C"
+                  className="mt-1 w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] font-mono text-xs text-neutral-900 dark:text-neutral-100"
+                />
+              </label>
+              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
+                Floor zone
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={fridgeForm.zone}
+                  onChange={(e) => setFridgeForm((prev) => ({ ...prev, zone: e.target.value }))}
+                  placeholder="e.g. Back aisle"
+                  className="mt-1 w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
+                Planogram rows / sizes (comma-separated)
+                <input
+                  type="text"
+                  value={fridgeForm.sizes}
+                  onChange={(e) => setFridgeForm((prev) => ({ ...prev, sizes: e.target.value }))}
+                  placeholder="250ml, 500ml, 1L, 2L"
+                  className="mt-1 w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100"
+                />
+              </label>
+              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
+                Planogram columns / types (comma-separated)
+                <input
+                  type="text"
+                  value={fridgeForm.types}
+                  onChange={(e) => setFridgeForm((prev) => ({ ...prev, types: e.target.value }))}
+                  placeholder="Full Cream, Low Fat, Flavoured"
+                  className="mt-1 w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs text-neutral-900 dark:text-neutral-100"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingFridgeId(null)}
+                className="h-9 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingFridge || !fridgeForm.name.trim()}
+                className="h-9 px-4 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium disabled:opacity-50"
+              >
+                {savingFridge ? 'Saving...' : 'Save unit'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+          {fridges.map((fridge) => (
+            <li
+              key={fridge.id}
+              className="px-5 py-3.5 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                  {fridge.name}
+                </div>
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums truncate">
+                  <span className="font-mono text-neutral-700 dark:text-neutral-300">
+                    {fridge.temperature || 'No range set'}
+                  </span>
+                  {fridge.zone ? ` · ${fridge.zone}` : ''}
+                  {` · ${fridge.sizes.length}×${fridge.types.length} slots`}
+                </div>
+              </div>
+              {caps.isOwner && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditFridgeForm(fridge)}
+                    aria-label={`Edit ${fridge.name}`}
+                    className="h-8 px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                  {fridges.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => void deleteFridge(fridge.id)}
+                      aria-label={`Delete ${fridge.name}`}
+                      className="h-8 w-8 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {/* Notifications (Owner & Manager) */}
       {caps.canEditDailyEmailSettings && (
         <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#151b19] divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -368,7 +598,7 @@ export function SettingsScreen() {
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
               {googleAccessToken
                 ? 'Google Workspace connected in memory for this session'
-                : 'Connect Google Workspace to sync Calendar, Gmail, Sheets, Docs, and Tasks'}
+                : 'Connect Google Workspace to sync Calendar, Gmail, Sheets, Docs, Slides, Forms, Chat, and Tasks'}
             </p>
           </div>
         </div>
@@ -400,15 +630,39 @@ export function SettingsScreen() {
           <button
             type="button"
             onClick={() => openWorkspace('docs')}
-            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
           >
             <FileText className="w-3.5 h-3.5" />
             Docs
           </button>
           <button
             type="button"
+            onClick={() => openWorkspace('slides')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+          >
+            <Presentation className="w-3.5 h-3.5" />
+            Slides
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('forms')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            Forms
+          </button>
+          <button
+            type="button"
+            onClick={() => openWorkspace('chat')}
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            Chat
+          </button>
+          <button
+            type="button"
             onClick={() => openWorkspace('tasks')}
-            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
           >
             <CheckSquare className="w-3.5 h-3.5" />
             Tasks

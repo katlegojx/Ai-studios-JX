@@ -222,7 +222,7 @@ export function StockScreen() {
   }
 
   return (
-    <div className="space-y-5 animate-merchant-in">
+    <div className="space-y-5 pb-14 md:pb-0 animate-merchant-in">
       {/* Header — decluttered for fast phone use (More menu + Scan + Add product) */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -712,6 +712,38 @@ export function StockScreen() {
           )}
         </>
       )}
+
+      {/* Mobile sticky quick-scan bar positioned right above AppShell 56px bottom nav */}
+      <div
+        role="region"
+        aria-label="Quick stock actions"
+        className="md:hidden fixed bottom-14 inset-x-0 z-30 h-11 px-3 bg-white/95 dark:bg-[#121816]/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-3 gap-2 items-center"
+      >
+        <button
+          type="button"
+          onClick={() => openScanner('lookup')}
+          className="h-8 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+        >
+          <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
+          Scan
+        </button>
+        <button
+          type="button"
+          onClick={() => openScanner('receive')}
+          className="h-8 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-800 dark:text-neutral-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+        >
+          <Truck className="w-3.5 h-3.5 shrink-0 text-[#0e6f4e] dark:text-[#2bb584]" />
+          Receive
+        </button>
+        <button
+          type="button"
+          onClick={() => openAddWithPrefill(null)}
+          className="h-8 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-800 dark:text-neutral-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+        >
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          Add
+        </button>
+      </div>
     </div>
   );
 }

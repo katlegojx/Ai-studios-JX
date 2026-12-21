@@ -7,11 +7,13 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  Timestamp,
   collection,
   deleteDoc,
   doc,
   documentId,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -104,7 +106,7 @@ export interface AddDraftPrefill {
   expiry_date?: string;
 }
 
-export type WorkspaceTabId = 'calendar' | 'gmail' | 'sheets' | 'tasks' | 'docs';
+export type WorkspaceTabId = 'calendar' | 'gmail' | 'sheets' | 'docs' | 'slides' | 'forms' | 'chat' | 'tasks';
 export type ScanModalMode = 'lookup' | 'receive';
 
 export interface SyncState {
@@ -199,6 +201,8 @@ interface AppContextValue {
   deliveries: Delivery[];
   handoverNotes: HandoverNote[];
   seasonPlans: SeasonPlan[];
+  checklistDate: string;
+  setChecklistDate: (date: string) => void;
   checklistItems: DailyChecklistItem[];
   chillerLogs: ChillerTempLog[];
 
@@ -256,8 +260,11 @@ interface AppContextValue {
   }) => Promise<void>;
   createOrderDraft: (supplier: string, lines: string[], date?: string) => Promise<void>;
   updateOrderDraftStatus: (draftId: string, status: OrderDraft['status']) => Promise<void>;
+  convertOrderDraftToDelivery: (draftId: string, deliveryDate?: string) => Promise<void>;
   deleteOrderDraft: (draftId: string) => Promise<void>;
   sendOrderDraft: (draftId: string) => Promise<void>;
+  saveFridge: (fridge: FridgeDefinition) => Promise<void>;
+  deleteFridge: (fridgeId: string) => Promise<void>;
   createInvite: (email: string, role: 'manager' | 'staff') => Promise<TeamInvite>;
   changeMemberRole: (uid: string, role: UserRole) => Promise<void>;
   removeMember: (uid: string) => Promise<void>;
@@ -266,12 +273,14 @@ interface AppContextValue {
   updateCategories: (categories: string[]) => Promise<void>;
   updateSizes: (sizes: string[]) => Promise<void>;
   addHandoverNote: (input: { shift: string; text: string; open_tasks: string[] }) => Promise<void>;
+  toggleHandoverTask: (noteId: string, taskText: string) => Promise<void>;
   toggleChecklistItem: (itemId: string) => Promise<void>;
   addChecklistItem: (shift: ChecklistShift, label: string, area: string) => Promise<void>;
   deleteChecklistItem: (itemId: string) => Promise<void>;
   resetShiftChecklist: (shift: ChecklistShift) => Promise<void>;
   addChillerLog: (fridgeId: string, tempC: number, note?: string) => Promise<void>;
   deleteChillerLog: (logId: string) => Promise<void>;
+  loadChillerLogsForDate: (date: string) => Promise<ChillerTempLog[]>;
   seedSampleShopData: () => Promise<void>;
 }
 
@@ -404,9 +413,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [handoverNotes, setHandoverNotes] = useState<HandoverNote[]>([]);
   const [seasonPlans, setSeasonPlans] = useState<SeasonPlan[]>([]);
+  const [checklistDate, setChecklistDateState] = useState<string>(() => todayISO());
+  const checklistDateRef = useRef<string>(checklistDate);
   const [remoteChecklistItems, setRemoteChecklistItems] = useState<DailyChecklistItem[]>([]);
   const [chillerLogs, setChillerLogs] = useState<ChillerTempLog[]>([]);
   const persistedChecklistIdsRef = useRef<Set<string>>(new Set());
+  const persistedFridgeIdsRef = useRef<Set<string>>(new Set());
 
   // Pagination cursors & flags
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
@@ -583,6 +595,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
     setSeasonPlans(buildSampleSeasonPlans());
     const demoCheckDate = todayISO();
+    const yesterdayDateObj = new Date();
+    yesterdayDateObj.setDate(yesterdayDateObj.getDate() - 1);
+    const demoYesterday = `${yesterdayDateObj.getFullYear()}-${String(yesterdayDateObj.getMonth() + 1).padStart(2, '0')}-${String(yesterdayDateObj.getDate()).padStart(2, '0')}`;
     const demoChecklist = buildDefaultChecklistItems(demoCheckDate, 'demo-owner').map((item, idx) =>
       item.shift === 'opening' && idx < 2
         ? {
@@ -594,8 +609,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         : item
     );
-    persistedChecklistIdsRef.current = new Set(demoChecklist.map((i) => i.id));
-    setRemoteChecklistItems(demoChecklist);
+    const demoYesterdayChecklist = buildDefaultChecklistItems(demoYesterday, 'demo-owner').map((item, idx) => ({
+      ...item,
+      completed: idx % 5 !== 4,
+      completed_by: idx % 5 !== 4 ? (idx % 2 === 0 ? 'Katlego Josh' : 'Thabo Mokoena') : '',
+      completed_by_uid: idx % 5 !== 4 ? (idx % 2 === 0 ? 'demo-owner' : 'demo-staff') : '',
+      completed_at: idx % 5 !== 4 ? yesterdayDateObj.toISOString() : '',
+    }));
+    persistedChecklistIdsRef.current = new Set([
+      ...demoChecklist.map((i) => i.id),
+      ...demoYesterdayChecklist.map((i) => i.id),
+    ]);
+    persistedFridgeIdsRef.current = new Set(FRIDGES.map((f) => f.id));
+    setChecklistDateState(demoCheckDate);
+    checklistDateRef.current = demoCheckDate;
+    setRemoteChecklistItems([...demoChecklist, ...demoYesterdayChecklist]);
     setChillerLogs([
       {
         id: 'log-demo-dairy',
@@ -896,6 +924,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 shift: String(x.shift || 'Morning Shift'),
                 text: String(x.text || ''),
                 open_tasks: Array.isArray(x.open_tasks) ? x.open_tasks.map(String) : [],
+                completed_tasks: Array.isArray(x.completed_tasks) ? x.completed_tasks.map(String) : [],
                 who: String(x.who || ''),
                 who_uid: String(x.who_uid || ''),
                 when: timestampToISO(x.when),
@@ -917,6 +946,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         { includeMetadataChanges: true },
         (fridgeSnap) => {
           recordSnapshotMeta('fridges', fridgeSnap.metadata.hasPendingWrites, fridgeSnap.metadata.fromCache);
+          persistedFridgeIdsRef.current = new Set(fridgeSnap.docs.map((ds) => ds.id));
           if (fridgeSnap.empty) {
             setFridges(FRIDGES);
           } else {
@@ -939,14 +969,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         },
         () => {
+          persistedFridgeIdsRef.current = new Set();
           setFridges(FRIDGES);
         }
       );
 
+      const initialChkDate = checklistDateRef.current || todayISO();
       activeUnsubsRef.current.checklist = onSnapshot(
         query(
           collection(db, 'stores', STORE_ID, 'daily_checklist_items'),
-          where('date', '==', todayISO()),
+          where('date', '==', initialChkDate),
           limit(60)
         ),
         { includeMetadataChanges: true },
@@ -958,7 +990,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               const x = ds.data();
               return {
                 id: ds.id,
-                date: String(x.date || todayISO()),
+                date: String(x.date || initialChkDate),
                 shift: x.shift === 'closing' ? 'closing' : 'opening',
                 label: String(x.label || ''),
                 area: String(x.area || 'General'),
@@ -1550,8 +1582,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setMissions(buildSampleMissions());
     setTeamProfiles([]);
     setTeamInvites([]);
+    const freshToday = todayISO();
+    setChecklistDateState(freshToday);
+    checklistDateRef.current = freshToday;
     setRemoteChecklistItems([]);
     persistedChecklistIdsRef.current = new Set();
+    persistedFridgeIdsRef.current = new Set();
     setNeedsInvite(false);
     setActiveScreen('today');
   }, [clearWorkspaceToken, demoMode, exitDemoMode, teardownLiveListeners]);
@@ -2596,6 +2632,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [demoMode, firebaseUser, notify]
   );
 
+  const convertOrderDraftToDelivery = useCallback(
+    async (draftId: string, deliveryDate?: string) => {
+      const draft = orderDrafts.find((o) => o.id === draftId);
+      if (!draft || draft.status === 'received') return;
+      const newDel: Delivery = {
+        id: makeId('del'),
+        supplier: draft.supplier.slice(0, 120),
+        lines: draft.lines.slice(0, 30),
+        checked_by: '',
+        status: 'pending',
+        date: (deliveryDate || todayISO()).slice(0, 32),
+        store_id: STORE_ID,
+      };
+      setDeliveries((prev) => [newDel, ...prev]);
+      setOrderDrafts((prev) =>
+        prev.map((o) => (o.id === draftId ? { ...o, status: 'received' } : o))
+      );
+      if (!demoMode && firebaseUser) {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'stores', STORE_ID, 'deliveries', newDel.id), newDel);
+        batch.update(doc(db, 'stores', STORE_ID, 'order_drafts', draftId), {
+          status: 'received',
+        });
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/deliveries/${newDel.id}`);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify(`Added ${draft.supplier} to incoming pending deliveries.`, 'success');
+    },
+    [demoMode, firebaseUser, notify, orderDrafts]
+  );
+
   const deleteOrderDraft = useCallback(
     async (draftId: string) => {
       if (!getRoleCapabilities(profile?.role).isPrivileged) {
@@ -2621,6 +2692,123 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await updateOrderDraftStatus(draftId, 'sent');
     },
     [updateOrderDraftStatus]
+  );
+
+  const saveFridge = useCallback(
+    async (fridge: FridgeDefinition) => {
+      if (!getRoleCapabilities(profile?.role).isOwner) {
+        notify('Only the store owner can edit fridge units and target ranges.', 'error');
+        return;
+      }
+      const cleanId = fridge.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+      const cleanName = fridge.name.trim().slice(0, 160);
+      if (!cleanId || !cleanName) {
+        notify('Fridge name is required.', 'error');
+        return;
+      }
+      const normalized: FridgeDefinition = {
+        id: cleanId,
+        name: cleanName,
+        zone: fridge.zone.trim().slice(0, 160),
+        temperature: fridge.temperature.trim().slice(0, 64),
+        sizes: fridge.sizes.map((s) => s.trim()).filter(Boolean).slice(0, 100),
+        types: fridge.types.map((t) => t.trim()).filter(Boolean).slice(0, 100),
+        order: Math.max(0, Math.min(10000, Math.round(Number(fridge.order) || 0))),
+        store_id: STORE_ID,
+        updatedAt: new Date().toISOString(),
+      };
+      const prevList = fridges;
+      setFridges((prev) => {
+        const exists = prev.some((f) => f.id === cleanId);
+        const next = exists
+          ? prev.map((f) => (f.id === cleanId ? normalized : f))
+          : [...prev, normalized];
+        return [...next].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+      });
+      if (!demoMode && firebaseUser) {
+        const batch = writeBatch(db);
+        // Seed existing fallback fridges once if subcollection was previously empty
+        if (persistedFridgeIdsRef.current.size === 0) {
+          prevList.forEach((f) => {
+            if (f.id === cleanId) return;
+            batch.set(doc(db, 'stores', STORE_ID, 'fridges', f.id), {
+              id: f.id,
+              name: f.name.slice(0, 160),
+              zone: f.zone.slice(0, 160),
+              temperature: f.temperature.slice(0, 64),
+              sizes: f.sizes.slice(0, 100),
+              types: f.types.slice(0, 100),
+              order: Math.max(0, Math.min(10000, Number(f.order) || 0)),
+              store_id: STORE_ID,
+              updatedAt: serverTimestamp(),
+            });
+          });
+        }
+        batch.set(doc(db, 'stores', STORE_ID, 'fridges', cleanId), {
+          id: cleanId,
+          name: normalized.name,
+          zone: normalized.zone,
+          temperature: normalized.temperature,
+          sizes: normalized.sizes,
+          types: normalized.types,
+          order: normalized.order,
+          store_id: STORE_ID,
+          updatedAt: serverTimestamp(),
+        });
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `stores/${STORE_ID}/fridges/${cleanId}`);
+        }
+      }
+      playTone('success', settingsRef.current.sound);
+      notify(`Saved fridge "${normalized.name}".`, 'success');
+    },
+    [demoMode, firebaseUser, fridges, notify, profile?.role]
+  );
+
+  const deleteFridge = useCallback(
+    async (fridgeId: string) => {
+      if (!getRoleCapabilities(profile?.role).isOwner) {
+        notify('Only the store owner can remove fridge units.', 'error');
+        return;
+      }
+      if (fridges.length <= 1) {
+        notify('Keep at least one fridge or cold-room unit configured.', 'error');
+        return;
+      }
+      const prevList = fridges;
+      setFridges((prev) => prev.filter((f) => f.id !== fridgeId));
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/fridges/${fridgeId}`;
+        try {
+          if (persistedFridgeIdsRef.current.size === 0) {
+            const batch = writeBatch(db);
+            prevList.forEach((f) => {
+              if (f.id === fridgeId) return;
+              batch.set(doc(db, 'stores', STORE_ID, 'fridges', f.id), {
+                id: f.id,
+                name: f.name.slice(0, 160),
+                zone: f.zone.slice(0, 160),
+                temperature: f.temperature.slice(0, 64),
+                sizes: f.sizes.slice(0, 100),
+                types: f.types.slice(0, 100),
+                order: Math.max(0, Math.min(10000, Number(f.order) || 0)),
+                store_id: STORE_ID,
+                updatedAt: serverTimestamp(),
+              });
+            });
+            await batch.commit();
+          } else if (persistedFridgeIdsRef.current.has(fridgeId)) {
+            await deleteDoc(doc(db, path));
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, path);
+        }
+      }
+      notify('Removed fridge unit.', 'neutral');
+    },
+    [demoMode, firebaseUser, fridges, notify, profile?.role]
   );
 
   const createInvite = useCallback(
@@ -2695,6 +2883,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         shift: input.shift,
         text: input.text,
         open_tasks: input.open_tasks,
+        completed_tasks: [],
         who,
         who_uid: whoUid,
         when: nowISO,
@@ -2710,6 +2899,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             shift: input.shift.slice(0, 64),
             text: input.text.slice(0, 1000),
             open_tasks: input.open_tasks.map((t) => String(t).slice(0, 200)),
+            completed_tasks: [],
             who: who.slice(0, 120),
             who_uid: firebaseUser.uid,
             when: serverTimestamp(),
@@ -2725,23 +2915,106 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [demoMode, firebaseUser, notify, profile?.name, profile?.id]
   );
 
+  const toggleHandoverTask = useCallback(
+    async (noteId: string, taskText: string) => {
+      const target = handoverNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      const existingDone = target.completed_tasks || [];
+      const isDone = existingDone.includes(taskText);
+      const nextDone = isDone
+        ? existingDone.filter((t) => t !== taskText)
+        : [...existingDone, taskText].slice(0, 20);
+      setHandoverNotes((prev) =>
+        prev.map((n) => (n.id === noteId ? { ...n, completed_tasks: nextDone } : n))
+      );
+      if (!demoMode && firebaseUser) {
+        const path = `stores/${STORE_ID}/handover_notes/${noteId}`;
+        try {
+          await updateDoc(doc(db, path), { completed_tasks: nextDone });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+      }
+      if (!isDone) {
+        playTone('success', settingsRef.current.sound);
+      }
+    },
+    [demoMode, firebaseUser, handoverNotes]
+  );
+
+  const setChecklistDate = useCallback(
+    (nextDate: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+      const today = todayISO();
+      const clamped = nextDate > today ? today : nextDate;
+      checklistDateRef.current = clamped;
+      setChecklistDateState(clamped);
+
+      if (!demoMode && firebaseUser && profile) {
+        activeUnsubsRef.current.checklist?.();
+        activeUnsubsRef.current.checklist = onSnapshot(
+          query(
+            collection(db, 'stores', STORE_ID, 'daily_checklist_items'),
+            where('date', '==', clamped),
+            limit(60)
+          ),
+          { includeMetadataChanges: true },
+          (chkSnap) => {
+            recordSnapshotMeta('checklist', chkSnap.metadata.hasPendingWrites, chkSnap.metadata.fromCache);
+            persistedChecklistIdsRef.current = new Set(chkSnap.docs.map((ds) => ds.id));
+            setRemoteChecklistItems(
+              chkSnap.docs.map((ds) => {
+                const x = ds.data();
+                return {
+                  id: ds.id,
+                  date: String(x.date || clamped),
+                  shift: x.shift === 'closing' ? 'closing' : 'opening',
+                  label: String(x.label || ''),
+                  area: String(x.area || 'General'),
+                  order: Number(x.order ?? 0),
+                  completed: Boolean(x.completed),
+                  completed_by: String(x.completed_by || ''),
+                  completed_by_uid: String(x.completed_by_uid || ''),
+                  completed_at: String(x.completed_at || ''),
+                  is_custom: Boolean(x.is_custom),
+                  created_by: String(x.created_by || ''),
+                  store_id: STORE_ID,
+                  updatedAt: x.updatedAt ? timestampToISO(x.updatedAt) : undefined,
+                };
+              })
+            );
+          },
+          () => {}
+        );
+      }
+    },
+    [demoMode, firebaseUser, profile, recordSnapshotMeta]
+  );
+
   const checklistItems = useMemo<DailyChecklistItem[]>(() => {
     const today = todayISO();
-    const defaults = buildDefaultChecklistItems(today, firebaseUser?.uid || profile?.id || 'system');
+    const isToday = checklistDate === today;
     const byId = new Map<string, DailyChecklistItem>();
-    defaults.forEach((item) => byId.set(item.id, item));
+    if (isToday) {
+      const defaults = buildDefaultChecklistItems(today, firebaseUser?.uid || profile?.id || 'system');
+      defaults.forEach((item) => byId.set(item.id, item));
+    }
     remoteChecklistItems
-      .filter((item) => item.date === today)
+      .filter((item) => item.date === checklistDate)
       .forEach((item) => byId.set(item.id, item));
     return Array.from(byId.values()).sort((a, b) => {
       if (a.shift !== b.shift) return a.shift === 'opening' ? -1 : 1;
       if (a.order !== b.order) return a.order - b.order;
       return a.id.localeCompare(b.id);
     });
-  }, [firebaseUser?.uid, profile?.id, remoteChecklistItems]);
+  }, [checklistDate, firebaseUser?.uid, profile?.id, remoteChecklistItems]);
 
   const toggleChecklistItem = useCallback(
     async (itemId: string) => {
+      if (checklistDate !== todayISO()) {
+        notify('Past daily checklists are read-only archive records.', 'neutral');
+        return;
+      }
       const target = checklistItems.find((i) => i.id === itemId);
       if (!target) return;
       const nextCompleted = !target.completed;
@@ -2802,7 +3075,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         playTone('success', settingsRef.current.sound);
       }
     },
-    [checklistItems, demoMode, firebaseUser, profile?.id, profile?.name]
+    [checklistDate, checklistItems, demoMode, firebaseUser, notify, profile?.id, profile?.name]
   );
 
   const addChecklistItem = useCallback(
@@ -3018,6 +3291,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notify('Removed temperature reading.', 'neutral');
     },
     [demoMode, firebaseUser, notify, profile?.role]
+  );
+
+  const loadChillerLogsForDate = useCallback(
+    async (date: string): Promise<ChillerTempLog[]> => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+      const [y, m, d] = date.split('-').map(Number);
+      const start = new Date(y, m - 1, d, 0, 0, 0, 0);
+      const end = new Date(y, m - 1, d + 1, 0, 0, 0, 0);
+      if (demoMode || !firebaseUser) {
+        return chillerLogs.filter((log) => {
+          const dt = new Date(log.when);
+          return dt >= start && dt < end;
+        });
+      }
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'stores', STORE_ID, 'chiller_logs'),
+            where('when', '>=', Timestamp.fromDate(start)),
+            where('when', '<', Timestamp.fromDate(end)),
+            orderBy('when', 'desc'),
+            limit(100)
+          )
+        );
+        return snap.docs.map((ds) => {
+          const x = ds.data();
+          const status: ChillerTempLog['status'] =
+            x.status === 'critical' ? 'critical' : x.status === 'warning' ? 'warning' : 'nominal';
+          return {
+            id: ds.id,
+            fridge_id: String(x.fridge_id || ''),
+            fridge_name: String(x.fridge_name || ''),
+            temp_c: Number(x.temp_c ?? 0),
+            target_range: String(x.target_range || ''),
+            status,
+            note: String(x.note || ''),
+            who: String(x.who || ''),
+            who_uid: String(x.who_uid || ''),
+            when: timestampToISO(x.when),
+            store_id: STORE_ID,
+          };
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `stores/${STORE_ID}/chiller_logs`);
+      }
+    },
+    [chillerLogs, demoMode, firebaseUser]
   );
 
   const changeMemberRole = useCallback(
@@ -3311,6 +3631,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deliveries,
       handoverNotes,
       seasonPlans,
+      checklistDate,
+      setChecklistDate,
       checklistItems,
       chillerLogs,
       activeScreen,
@@ -3354,8 +3676,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       receiveDeliveryBatch,
       createOrderDraft,
       updateOrderDraftStatus,
+      convertOrderDraftToDelivery,
       deleteOrderDraft,
       sendOrderDraft,
+      saveFridge,
+      deleteFridge,
       createInvite,
       changeMemberRole,
       removeMember,
@@ -3364,12 +3689,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateCategories,
       updateSizes,
       addHandoverNote,
+      toggleHandoverTask,
       toggleChecklistItem,
       addChecklistItem,
       deleteChecklistItem,
       resetShiftChecklist,
       addChillerLog,
       deleteChillerLog,
+      loadChillerLogsForDate,
       seedSampleShopData,
     }),
     [
@@ -3387,6 +3714,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bulkClearMarkdownProducts,
       bulkMarkdownProducts,
       changeMemberRole,
+      checklistDate,
       checklistItems,
       chillerLogs,
       clearAddPrefill,
@@ -3394,12 +3722,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       closeProduct,
       closeWorkspace,
       connectGoogleWorkspace,
+      convertOrderDraftToDelivery,
       createInvite,
       createOrderDraft,
       dataError,
       dataStatus,
       deleteChecklistItem,
       deleteChillerLog,
+      deleteFridge,
       deleteOrderDraft,
       deleteProduct,
       deliveries,
@@ -3420,6 +3750,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       hasMoreProducts,
       hasMoreTeamInvites,
       hasMoreWasteEvents,
+      loadChillerLogsForDate,
       loadMoreProductEvents,
       loadMoreProducts,
       loadMoreTeamInvites,
@@ -3453,6 +3784,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       removeMember,
       removePlanogramCell,
       resetShiftChecklist,
+      saveFridge,
       savePreferredCalendarId,
       scanMode,
       scanOpen,
@@ -3461,6 +3793,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       selectedProductId,
       selectedProductMode,
       sendOrderDraft,
+      setChecklistDate,
       signInWithGoogle,
       signOutUser,
       specToolOpen,
@@ -3469,6 +3802,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       teamInvites,
       teamProfiles,
       toggleChecklistItem,
+      toggleHandoverTask,
       toasts,
       updateCategories,
       updateMilestone,

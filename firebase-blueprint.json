@@ -191,6 +191,7 @@
         "shift": { "type": "string", "maxLength": 64 },
         "text": { "type": "string", "maxLength": 1000 },
         "open_tasks": { "type": "array", "description": "Open task notes (max 20)." },
+        "completed_tasks": { "type": "array", "description": "Completed task entries matching open_tasks (max 20)." },
         "who": { "type": "string", "maxLength": 120 },
         "who_uid": { "type": "string", "maxLength": 128 },
         "when": { "type": "string", "format": "date-time" },

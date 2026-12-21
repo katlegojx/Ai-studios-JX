@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Plus, Send, ShoppingBag, Trash2 } from 'lucide-react';
+import { Check, Plus, Send, ShoppingBag, Trash2, Truck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { formatShortDate } from '../../lib/utils';
 
@@ -10,6 +10,7 @@ export function OrderDraftsCard() {
     deliveries,
     createOrderDraft,
     updateOrderDraftStatus,
+    convertOrderDraftToDelivery,
     deleteOrderDraft,
   } = useApp();
 
@@ -185,7 +186,7 @@ export function OrderDraftsCard() {
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {draft.status === 'draft' && (
                   <button
                     type="button"
@@ -197,14 +198,24 @@ export function OrderDraftsCard() {
                   </button>
                 )}
                 {draft.status === 'sent' && (
-                  <button
-                    type="button"
-                    onClick={() => void updateOrderDraftStatus(draft.id, 'received')}
-                    className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Check className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
-                    Mark received
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void convertOrderDraftToDelivery(draft.id)}
+                      className="h-9 px-3 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      Convert to delivery
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void updateOrderDraftStatus(draft.id, 'received')}
+                      className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Check className="w-3.5 h-3.5 text-[#0e6f4e] dark:text-[#2bb584]" />
+                      Mark received
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"

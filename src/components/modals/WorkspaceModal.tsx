@@ -4,12 +4,15 @@ import {
   Calendar,
   Check,
   CheckSquare,
+  ClipboardList,
   ExternalLink,
   FileText,
   Loader2,
   Mail,
+  MessageSquare,
   Pencil,
   Plus,
+  Presentation,
   RefreshCw,
   Sheet,
   Trash2,
@@ -58,6 +61,35 @@ import {
   type DriveDocumentFile,
   type GoogleDocDetail,
 } from '../../lib/docsApi';
+import {
+  appendQuestionToForm,
+  createFormWithQuestions,
+  getFormDetail,
+  listFormResponses,
+  listUserForms,
+  type DriveFormFile,
+  type GoogleFormDetail,
+  type GoogleFormResponseSummary,
+} from '../../lib/formsApi';
+import {
+  CHAT_APP_CONFIG_URL,
+  createChatSpace,
+  deleteChatMessage,
+  isChatAppNotConfiguredError,
+  listChatSpaces,
+  listSpaceMessages,
+  sendChatMessage,
+  type GoogleChatMessage,
+  type GoogleChatSpace,
+} from '../../lib/chatApi';
+import {
+  appendSlideWithText,
+  createPresentation,
+  getPresentationDetail,
+  listUserPresentations,
+  type DrivePresentationFile,
+  type GooglePresentationDetail,
+} from '../../lib/slidesApi';
 import { addDaysISO, formatDaysLeft, formatShortDate } from '../../lib/utils';
 import {
   EXPIRY_REMINDER_SETTINGS_EVENT,
@@ -88,6 +120,9 @@ const TABS: { id: WorkspaceTabId; label: string; icon: React.ComponentType<{ cla
   { id: 'gmail', label: 'Gmail', icon: Mail },
   { id: 'sheets', label: 'Sheets', icon: Sheet },
   { id: 'docs', label: 'Docs', icon: FileText },
+  { id: 'slides', label: 'Slides', icon: Presentation },
+  { id: 'forms', label: 'Forms', icon: ClipboardList },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'tasks', label: 'Tasks', icon: CheckSquare },
 ];
 
@@ -234,6 +269,39 @@ export function WorkspaceModal() {
   const [newDocBody, setNewDocBody] = useState('');
   const [appendText, setAppendText] = useState('');
 
+  // Forms state
+  const [formFiles, setFormFiles] = useState<DriveFormFile[]>([]);
+  const [selectedFormId, setSelectedFormId] = useState<string>('');
+  const [formDetail, setFormDetail] = useState<GoogleFormDetail | null>(null);
+  const [formResponses, setFormResponses] = useState<GoogleFormResponseSummary[]>([]);
+  const [formsLoading, setFormsLoading] = useState(false);
+  const [formsError, setFormsError] = useState<string | null>(null);
+  const [newFormTitle, setNewFormTitle] = useState('');
+  const [newFormDesc, setNewFormDesc] = useState('');
+  const [newFormQuestions, setNewFormQuestions] = useState('');
+  const [newQuestionTitle, setNewQuestionTitle] = useState('');
+
+  // Chat state
+  const [chatSpaces, setChatSpaces] = useState<GoogleChatSpace[]>([]);
+  const [selectedSpaceName, setSelectedSpaceName] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<GoogleChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatNeedsConfig, setChatNeedsConfig] = useState(false);
+  const [newSpaceName, setNewSpaceName] = useState('');
+  const [newChatText, setNewChatText] = useState('');
+
+  // Slides state
+  const [slideFiles, setSlideFiles] = useState<DrivePresentationFile[]>([]);
+  const [selectedSlideDeckId, setSelectedSlideDeckId] = useState<string>('');
+  const [slideDeckDetail, setSlideDeckDetail] = useState<GooglePresentationDetail | null>(null);
+  const [slidesLoading, setSlidesLoading] = useState(false);
+  const [slidesError, setSlidesError] = useState<string | null>(null);
+  const [newDeckTitle, setNewDeckTitle] = useState('');
+  const [newDeckSubtitle, setNewDeckSubtitle] = useState('');
+  const [newSlideHeading, setNewSlideHeading] = useState('');
+  const [newSlideBody, setNewSlideBody] = useState('');
+
   const handleApiFailure = useCallback(
     (err: unknown, setErr: (msg: string) => void) => {
       if (err instanceof CalendarApiError && err.status === 401) {
@@ -282,6 +350,20 @@ export function WorkspaceModal() {
       setTasks([]);
       setDocFiles([]);
       setDocDetail(null);
+      setFormFiles([]);
+      setSelectedFormId('');
+      setFormDetail(null);
+      setFormResponses([]);
+      setFormsError(null);
+      setChatSpaces([]);
+      setSelectedSpaceName('');
+      setChatMessages([]);
+      setChatError(null);
+      setChatNeedsConfig(false);
+      setSlideFiles([]);
+      setSelectedSlideDeckId('');
+      setSlideDeckDetail(null);
+      setSlidesError(null);
     }
   }, [googleAccessToken]);
 
@@ -492,24 +574,178 @@ export function WorkspaceModal() {
     [handleApiFailure, loadDocDetail, selectedDocId]
   );
 
+  // Forms loaders
+  const loadFormDetailAndResponses = useCallback(
+    async (token: string, formId: string) => {
+      setFormsLoading(true);
+      setFormsError(null);
+      try {
+        const detail = await getFormDetail(token, formId);
+        setFormDetail(detail);
+        const responses = await listFormResponses(token, formId, detail.questions, 25);
+        setFormResponses(responses);
+      } catch (err) {
+        handleApiFailure(err, setFormsError);
+      } finally {
+        setFormsLoading(false);
+      }
+    },
+    [handleApiFailure]
+  );
+
+  const loadForms = useCallback(
+    async (token: string) => {
+      setFormsLoading(true);
+      setFormsError(null);
+      try {
+        const list = await listUserForms(token, 20);
+        setFormFiles(list);
+        if (list.length > 0) {
+          const targetId =
+            selectedFormId && list.some((f) => f.id === selectedFormId)
+              ? selectedFormId
+              : list[0].id;
+          setSelectedFormId(targetId);
+          await loadFormDetailAndResponses(token, targetId);
+        } else {
+          setFormDetail(null);
+          setFormResponses([]);
+          setFormsLoading(false);
+        }
+      } catch (err) {
+        handleApiFailure(err, setFormsError);
+        setFormsLoading(false);
+      }
+    },
+    [handleApiFailure, loadFormDetailAndResponses, selectedFormId]
+  );
+
+  // Chat loaders
+  const loadChatMessages = useCallback(
+    async (token: string, spaceName: string) => {
+      setChatLoading(true);
+      setChatError(null);
+      setChatNeedsConfig(false);
+      try {
+        const list = await listSpaceMessages(token, spaceName, 30);
+        setChatMessages(list);
+      } catch (err) {
+        if (isChatAppNotConfiguredError(err)) {
+          setChatNeedsConfig(true);
+        }
+        handleApiFailure(err, setChatError);
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [handleApiFailure]
+  );
+
+  const loadChatSpaces = useCallback(
+    async (token: string) => {
+      setChatLoading(true);
+      setChatError(null);
+      setChatNeedsConfig(false);
+      try {
+        const list = await listChatSpaces(token, 25);
+        setChatSpaces(list);
+        if (list.length > 0) {
+          const target =
+            selectedSpaceName && list.some((s) => s.name === selectedSpaceName)
+              ? selectedSpaceName
+              : list[0].name;
+          setSelectedSpaceName(target);
+          await loadChatMessages(token, target);
+        } else {
+          setSelectedSpaceName('');
+          setChatMessages([]);
+          setChatLoading(false);
+        }
+      } catch (err) {
+        if (isChatAppNotConfiguredError(err)) {
+          setChatNeedsConfig(true);
+        }
+        handleApiFailure(err, setChatError);
+        setChatLoading(false);
+      }
+    },
+    [handleApiFailure, loadChatMessages, selectedSpaceName]
+  );
+
+  // Slides loaders
+  const loadPresentationDetail = useCallback(
+    async (token: string, presentationId: string) => {
+      setSlidesLoading(true);
+      setSlidesError(null);
+      try {
+        const detail = await getPresentationDetail(token, presentationId);
+        setSlideDeckDetail(detail);
+      } catch (err) {
+        handleApiFailure(err, setSlidesError);
+      } finally {
+        setSlidesLoading(false);
+      }
+    },
+    [handleApiFailure]
+  );
+
+  const loadPresentations = useCallback(
+    async (token: string) => {
+      setSlidesLoading(true);
+      setSlidesError(null);
+      try {
+        const list = await listUserPresentations(token, 20);
+        setSlideFiles(list);
+        if (list.length > 0) {
+          const targetId =
+            selectedSlideDeckId && list.some((f) => f.id === selectedSlideDeckId)
+              ? selectedSlideDeckId
+              : list[0].id;
+          setSelectedSlideDeckId(targetId);
+          await loadPresentationDetail(token, targetId);
+        } else {
+          setSelectedSlideDeckId('');
+          setSlideDeckDetail(null);
+          setSlidesLoading(false);
+        }
+      } catch (err) {
+        handleApiFailure(err, setSlidesError);
+        setSlidesLoading(false);
+      }
+    },
+    [handleApiFailure, loadPresentationDetail, selectedSlideDeckId]
+  );
+
   useEffect(() => {
     if (!workspaceOpen || !googleAccessToken) return;
     if (workspaceTab === 'calendar' && calendars.length === 0) void loadCalendars(googleAccessToken);
     if (workspaceTab === 'gmail' && messages.length === 0) void loadMessages(googleAccessToken);
     if (workspaceTab === 'sheets' && files.length === 0) void loadSpreadsheets(googleAccessToken);
     if (workspaceTab === 'docs' && docFiles.length === 0) void loadDocs(googleAccessToken);
+    if (workspaceTab === 'slides' && slideFiles.length === 0) void loadPresentations(googleAccessToken);
+    if (workspaceTab === 'forms' && formFiles.length === 0) void loadForms(googleAccessToken);
+    if (workspaceTab === 'chat' && chatSpaces.length === 0 && !chatNeedsConfig) {
+      void loadChatSpaces(googleAccessToken);
+    }
     if (workspaceTab === 'tasks' && taskLists.length === 0) void loadTaskLists(googleAccessToken);
   }, [
     calendars.length,
+    chatNeedsConfig,
+    chatSpaces.length,
     docFiles.length,
     files.length,
+    formFiles.length,
     googleAccessToken,
     loadCalendars,
+    loadChatSpaces,
     loadDocs,
+    loadForms,
     loadMessages,
+    loadPresentations,
     loadSpreadsheets,
     loadTaskLists,
     messages.length,
+    slideFiles.length,
     taskLists.length,
     workspaceOpen,
     workspaceTab,
@@ -742,6 +978,212 @@ export function WorkspaceModal() {
     });
   }
 
+  function handleCreateForm(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !newFormTitle.trim()) return;
+    const questions = newFormQuestions
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    setPendingConfirm({
+      title: 'Create new Google Form?',
+      description: `Create "${newFormTitle.trim()}" in Google Drive${
+        questions.length > 0 ? ` with ${questions.length} short-answer question${questions.length === 1 ? '' : 's'}` : ''
+      }?`,
+      confirmLabel: 'Create form',
+      tone: 'primary',
+      action: async () => {
+        try {
+          const created = await createFormWithQuestions(googleAccessToken, {
+            title: newFormTitle.trim(),
+            description: newFormDesc.trim() || undefined,
+            questions,
+          });
+          notify(`Created "${created.title}" in Google Forms.`, 'success');
+          setNewFormTitle('');
+          setNewFormDesc('');
+          setNewFormQuestions('');
+          setSelectedFormId(created.formId);
+          await loadForms(googleAccessToken);
+        } catch (err) {
+          handleApiFailure(err, setFormsError);
+        }
+      },
+    });
+  }
+
+  function handleAppendQuestion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !formDetail || !newQuestionTitle.trim()) return;
+    const cleanQuestion = newQuestionTitle.trim();
+    setPendingConfirm({
+      title: 'Add question to Google Form?',
+      description: `Append "${cleanQuestion}" as a short-answer question on "${formDetail.title}"?`,
+      confirmLabel: 'Add question',
+      tone: 'primary',
+      action: async () => {
+        try {
+          await appendQuestionToForm(
+            googleAccessToken,
+            formDetail.formId,
+            cleanQuestion,
+            formDetail.questions.length
+          );
+          notify(`Added question to "${formDetail.title}".`, 'success');
+          setNewQuestionTitle('');
+          await loadFormDetailAndResponses(googleAccessToken, formDetail.formId);
+        } catch (err) {
+          handleApiFailure(err, setFormsError);
+        }
+      },
+    });
+  }
+
+  function handleCreateChatSpace(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !newSpaceName.trim()) return;
+    const cleanName = newSpaceName.trim();
+    setPendingConfirm({
+      title: 'Create Google Chat space?',
+      description: `Create a new Google Chat space named "${cleanName}" using your connected Google Workspace account?`,
+      confirmLabel: 'Create space',
+      tone: 'primary',
+      action: async () => {
+        try {
+          const created = await createChatSpace(googleAccessToken, cleanName);
+          notify(`Created space "${created.displayName}".`, 'success');
+          setNewSpaceName('');
+          if (created.name) setSelectedSpaceName(created.name);
+          await loadChatSpaces(googleAccessToken);
+        } catch (err) {
+          if (isChatAppNotConfiguredError(err)) setChatNeedsConfig(true);
+          handleApiFailure(err, setChatError);
+        }
+      },
+    });
+  }
+
+  function handleSendChatMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !selectedSpaceName || !newChatText.trim()) return;
+    const activeSpace = chatSpaces.find((s) => s.name === selectedSpaceName);
+    const cleanText = newChatText.trim();
+    setPendingConfirm({
+      title: 'Send Google Chat message?',
+      description: `Post to "${activeSpace?.displayName || 'selected space'}":\n\n"${cleanText}"`,
+      confirmLabel: 'Send message',
+      tone: 'primary',
+      action: async () => {
+        try {
+          await sendChatMessage(googleAccessToken, selectedSpaceName, cleanText);
+          notify('Message sent to Google Chat.', 'success');
+          setNewChatText('');
+          await loadChatMessages(googleAccessToken, selectedSpaceName);
+        } catch (err) {
+          if (isChatAppNotConfiguredError(err)) setChatNeedsConfig(true);
+          handleApiFailure(err, setChatError);
+        }
+      },
+    });
+  }
+
+  function handleDeleteChatMessage(msg: GoogleChatMessage) {
+    if (!googleAccessToken || !msg.name) return;
+    setPendingConfirm({
+      title: 'Delete Google Chat message?',
+      description: `Permanently delete this message from Google Chat?\n\n"${msg.text.slice(0, 120)}${msg.text.length > 120 ? '…' : ''}"`,
+      confirmLabel: 'Delete message',
+      tone: 'danger',
+      action: async () => {
+        try {
+          await deleteChatMessage(googleAccessToken, msg.name);
+          notify('Deleted Google Chat message.', 'neutral');
+          if (selectedSpaceName) {
+            await loadChatMessages(googleAccessToken, selectedSpaceName);
+          }
+        } catch (err) {
+          if (isChatAppNotConfiguredError(err)) setChatNeedsConfig(true);
+          handleApiFailure(err, setChatError);
+        }
+      },
+    });
+  }
+
+  function handleCreateDeck(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !newDeckTitle.trim()) return;
+    const cleanTitle = newDeckTitle.trim();
+    const cleanSubtitle = newDeckSubtitle.trim();
+    setPendingConfirm({
+      title: 'Create Google Slides presentation?',
+      description: `Create "${cleanTitle}" in Google Drive${
+        cleanSubtitle ? ` with subtitle "${cleanSubtitle}"` : ''
+      }?`,
+      confirmLabel: 'Create presentation',
+      tone: 'primary',
+      action: async () => {
+        try {
+          const created = await createPresentation(googleAccessToken, {
+            title: cleanTitle,
+            subtitle: cleanSubtitle || undefined,
+          });
+          notify(`Created "${created.title}" in Google Slides.`, 'success');
+          setNewDeckTitle('');
+          setNewDeckSubtitle('');
+          setSelectedSlideDeckId(created.presentationId);
+          await loadPresentations(googleAccessToken);
+        } catch (err) {
+          handleApiFailure(err, setSlidesError);
+        }
+      },
+    });
+  }
+
+  function handleAppendSlide(e: React.FormEvent) {
+    e.preventDefault();
+    if (!googleAccessToken || !slideDeckDetail || !newSlideHeading.trim()) return;
+    const cleanHeading = newSlideHeading.trim();
+    const cleanBody = newSlideBody.trim();
+    setPendingConfirm({
+      title: 'Add slide to presentation?',
+      description: `Append a new slide titled "${cleanHeading}" to "${slideDeckDetail.title}"?`,
+      confirmLabel: 'Add slide',
+      tone: 'primary',
+      action: async () => {
+        try {
+          await appendSlideWithText(googleAccessToken, slideDeckDetail.presentationId, {
+            heading: cleanHeading,
+            body: cleanBody || undefined,
+          });
+          notify(`Added slide to "${slideDeckDetail.title}".`, 'success');
+          setNewSlideHeading('');
+          setNewSlideBody('');
+          await loadPresentationDetail(googleAccessToken, slideDeckDetail.presentationId);
+        } catch (err) {
+          handleApiFailure(err, setSlidesError);
+        }
+      },
+    });
+  }
+
+  function fillStockSummarySlide() {
+    const today = addDaysISO(0);
+    const totalUnits = products.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
+    const expiringSoon = products
+      .filter((p) => p.expiry_date && p.expiry_date <= addDaysISO(3))
+      .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+    const lines = [
+      `Date: ${formatShortDate(today)}`,
+      `Active SKUs: ${products.length} (${totalUnits} units on hand)`,
+      `Expiring within 3 days: ${expiringSoon.length}`,
+      ...expiringSoon
+        .slice(0, 5)
+        .map((p) => `• ${p.name} (${p.quantity}) — exp ${formatShortDate(p.expiry_date)}`),
+    ];
+    setNewSlideHeading(`${store?.name || 'Store'} stock briefing — ${formatShortDate(today)}`);
+    setNewSlideBody(lines.join('\n'));
+  }
+
   return (
     <>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4">
@@ -753,7 +1195,7 @@ export function WorkspaceModal() {
                 Google Workspace
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Calendar, Gmail, Google Sheets, Google Docs, and Google Tasks connected in memory for this session
+                Calendar, Gmail, Sheets, Docs, Slides, Forms, Chat, and Tasks connected in memory for this session
               </p>
             </div>
             <button
@@ -796,7 +1238,7 @@ export function WorkspaceModal() {
                   Connect your Google account
                 </p>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                  For your security, Google access tokens are kept in memory only and cleared when you refresh or sign out. Sign in with Google to load your live Calendar, Gmail, Sheets, Docs, and Tasks data.
+                  For your security, Google access tokens are kept in memory only and cleared when you refresh or sign out. Sign in with Google to load your live Calendar, Gmail, Sheets, Docs, Slides, Forms, Chat, and Tasks data.
                 </p>
                 <button
                   type="button"
@@ -1597,6 +2039,582 @@ export function WorkspaceModal() {
                       >
                         Append
                       </button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            ) : workspaceTab === 'forms' ? (
+              <div className="space-y-5">
+                {formsError && (
+                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-lg px-3 py-2">
+                    {formsError}
+                  </p>
+                )}
+
+                <form
+                  onSubmit={handleCreateForm}
+                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 space-y-2.5 bg-neutral-50/50 dark:bg-[#0d1110]"
+                >
+                  <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    Create Google Form
+                  </h3>
+                  <input
+                    type="text"
+                    required
+                    value={newFormTitle}
+                    onChange={(e) => setNewFormTitle(e.target.value)}
+                    placeholder="Form title (e.g. Shift Handover Checklist)"
+                    className="w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={newFormDesc}
+                    onChange={(e) => setNewFormDesc(e.target.value)}
+                    placeholder="Description (optional)"
+                    className="w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                  />
+                  <textarea
+                    rows={3}
+                    value={newFormQuestions}
+                    onChange={(e) => setNewFormQuestions(e.target.value)}
+                    placeholder="Questions (one per line, optional — added as short-answer items)"
+                    className="w-full p-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create form
+                    </button>
+                  </div>
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Select Google Form"
+                    value={selectedFormId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedFormId(id);
+                      if (id) void loadFormDetailAndResponses(googleAccessToken, id);
+                    }}
+                    className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-xs"
+                  >
+                    {formFiles.length === 0 ? (
+                      <option value="">No Google Forms found</option>
+                    ) : (
+                      formFiles.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void loadForms(googleAccessToken)}
+                    className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+
+                {formsLoading ? (
+                  <div className="space-y-2">
+                    <div className="h-32 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
+                    <div className="h-24 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
+                  </div>
+                ) : !formDetail ? (
+                  <p className="text-xs text-neutral-500 py-8 text-center">
+                    {formFiles.length === 0
+                      ? 'No Google Forms found in Drive yet.'
+                      : 'Select a form to view its questions and responses.'}
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 bg-white dark:bg-[#0d1110] space-y-3">
+                      <div className="flex items-start justify-between gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                            {formDetail.title}
+                          </h4>
+                          {formDetail.description && (
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                              {formDetail.description}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          {formDetail.responderUri && (
+                            <a
+                              href={formDetail.responderUri}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs text-neutral-600 dark:text-neutral-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              Fill out
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          <a
+                            href={`https://docs.google.com/forms/d/${encodeURIComponent(formDetail.formId)}/edit`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-[#0e6f4e] dark:text-[#2bb584] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            Edit
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                          Questions (<span className="font-mono tabular-nums">{formDetail.questions.length}</span>)
+                        </p>
+                        {formDetail.questions.length === 0 ? (
+                          <p className="text-xs text-neutral-500">No questions added yet.</p>
+                        ) : (
+                          <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/70">
+                            {formDetail.questions.map((q, idx) => (
+                              <li key={q.questionId} className="py-1.5 flex items-baseline justify-between gap-3 text-xs">
+                                <span className="text-neutral-800 dark:text-neutral-200 min-w-0">
+                                  <span className="font-mono tabular-nums text-neutral-400 mr-2">{idx + 1}.</span>
+                                  {q.title}
+                                </span>
+                                <span className="text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
+                                  {q.kind}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <form onSubmit={handleAppendQuestion} className="flex gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                        <input
+                          type="text"
+                          required
+                          value={newQuestionTitle}
+                          onChange={(e) => setNewQuestionTitle(e.target.value)}
+                          placeholder="Add a short-answer question..."
+                          className="flex-1 h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="h-9 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                        >
+                          Add question
+                        </button>
+                      </form>
+                    </div>
+
+                    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 bg-white dark:bg-[#0d1110] space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                          Responses (<span className="font-mono tabular-nums">{formResponses.length}</span>)
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => void loadFormDetailAndResponses(googleAccessToken, formDetail.formId)}
+                          className="text-[11px] font-medium text-[#0e6f4e] dark:text-[#2bb584] hover:underline whitespace-nowrap shrink-0"
+                        >
+                          Reload responses
+                        </button>
+                      </div>
+
+                      {formResponses.length === 0 ? (
+                        <p className="text-xs text-neutral-500 py-4 text-center">
+                          No responses submitted yet.
+                        </p>
+                      ) : (
+                        <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+                          {formResponses.map((resp) => {
+                            const stamp = resp.lastSubmittedTime || resp.createTime;
+                            return (
+                              <li key={resp.responseId} className="py-3 space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                                  <span className="font-medium text-neutral-700 dark:text-neutral-300 truncate">
+                                    {resp.respondentEmail || 'Anonymous response'}
+                                  </span>
+                                  {stamp && (
+                                    <span className="font-mono tabular-nums shrink-0">
+                                      {new Date(stamp).toLocaleString('en-ZA', {
+                                        day: 'numeric',
+                                        month: 'short',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                                {resp.answers.length === 0 ? (
+                                  <p className="text-xs text-neutral-500">No recorded answers.</p>
+                                ) : (
+                                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                                    {resp.answers.map((ans) => (
+                                      <div key={ans.questionId} className="min-w-0">
+                                        <dt className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                                          {ans.questionTitle}
+                                        </dt>
+                                        <dd className="text-neutral-900 dark:text-neutral-100 break-words">
+                                          {ans.value}
+                                        </dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : workspaceTab === 'chat' ? (
+              <div className="space-y-5">
+                {chatError && (
+                  <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-lg px-3 py-2.5 space-y-2">
+                    <p>{chatError}</p>
+                    {chatNeedsConfig && (
+                      <div className="space-y-1.5 pt-1 border-t border-red-200/70 dark:border-red-900/50 text-red-800 dark:text-red-200">
+                        <p className="text-[11px] leading-relaxed">
+                          Google Chat requires a Business or Enterprise Google Workspace account and a one-time Chat app setup in Google Cloud Console.
+                        </p>
+                        <a
+                          href={CHAT_APP_CONFIG_URL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium underline hover:opacity-80"
+                        >
+                          Configure Google Chat API in Cloud Console
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleCreateChatSpace}
+                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 space-y-2.5 bg-neutral-50/50 dark:bg-[#0d1110]"
+                >
+                  <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    Create Google Chat space
+                  </h3>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newSpaceName}
+                      onChange={(e) => setNewSpaceName(e.target.value)}
+                      placeholder="Space name (e.g. Shift Floor Updates)"
+                      className="flex-1 h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create space
+                    </button>
+                  </div>
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Select Google Chat space"
+                    value={selectedSpaceName}
+                    onChange={(e) => {
+                      const nextSpace = e.target.value;
+                      setSelectedSpaceName(nextSpace);
+                      if (nextSpace) void loadChatMessages(googleAccessToken, nextSpace);
+                    }}
+                    className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-xs"
+                  >
+                    {chatSpaces.length === 0 ? (
+                      <option value="">No Google Chat spaces found</option>
+                    ) : (
+                      chatSpaces.map((sp) => (
+                        <option key={sp.name} value={sp.name}>
+                          {sp.displayName}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  {selectedSpaceName &&
+                    chatSpaces.find((s) => s.name === selectedSpaceName)?.spaceUri && (
+                      <a
+                        href={chatSpaces.find((s) => s.name === selectedSpaceName)?.spaceUri}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                      >
+                        Open
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => void loadChatSpaces(googleAccessToken)}
+                    className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+
+                {selectedSpaceName && (
+                  <form onSubmit={handleSendChatMessage} className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newChatText}
+                      onChange={(e) => setNewChatText(e.target.value)}
+                      placeholder="Write a message to this space..."
+                      className="flex-1 h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium whitespace-nowrap shrink-0"
+                    >
+                      Send
+                    </button>
+                  </form>
+                )}
+
+                {chatLoading ? (
+                  <div className="space-y-2">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-14 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
+                    ))}
+                  </div>
+                ) : !selectedSpaceName ? (
+                  <p className="text-xs text-neutral-500 py-8 text-center">
+                    {chatNeedsConfig
+                      ? 'Finish configuring the Google Chat app in Cloud Console to load spaces.'
+                      : 'No Google Chat spaces found yet.'}
+                  </p>
+                ) : chatMessages.length === 0 ? (
+                  <p className="text-xs text-neutral-500 py-8 text-center">
+                    No messages in this space yet.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-neutral-100 dark:divide-neutral-800 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0d1110]">
+                    {chatMessages.map((msg) => (
+                      <li key={msg.name} className="px-4 py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                            <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                              {msg.senderName}
+                            </span>
+                            {msg.createTime && (
+                              <span className="font-mono tabular-nums">
+                                {new Date(msg.createTime).toLocaleString('en-ZA', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words leading-relaxed">
+                            {msg.text}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Delete Google Chat message"
+                          onClick={() => handleDeleteChatMessage(msg)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : workspaceTab === 'slides' ? (
+              <div className="space-y-5">
+                {slidesError && (
+                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-lg px-3 py-2">
+                    {slidesError}
+                  </p>
+                )}
+
+                <form
+                  onSubmit={handleCreateDeck}
+                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 space-y-2.5 bg-neutral-50/50 dark:bg-[#0d1110]"
+                >
+                  <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    Create Google Slides deck
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={newDeckTitle}
+                      onChange={(e) => setNewDeckTitle(e.target.value)}
+                      placeholder="Presentation title (e.g. Weekly Store Briefing)"
+                      className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={newDeckSubtitle}
+                      onChange={(e) => setNewDeckSubtitle(e.target.value)}
+                      placeholder="Subtitle (optional)"
+                      className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-lg bg-[#0e6f4e] hover:bg-[#0b5a3f] dark:bg-[#2bb584] dark:hover:bg-[#3ac896] text-white dark:text-[#081511] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create deck
+                    </button>
+                  </div>
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Select Google Slides presentation"
+                    value={selectedSlideDeckId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedSlideDeckId(id);
+                      if (id) void loadPresentationDetail(googleAccessToken, id);
+                    }}
+                    className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1110] text-xs"
+                  >
+                    {slideFiles.length === 0 ? (
+                      <option value="">No Google Slides found</option>
+                    ) : (
+                      slideFiles.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  {slideDeckDetail && (
+                    <a
+                      href={`https://docs.google.com/presentation/d/${encodeURIComponent(slideDeckDetail.presentationId)}/edit`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                    >
+                      Open
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void loadPresentations(googleAccessToken)}
+                    className="h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+
+                {slidesLoading ? (
+                  <div className="space-y-2">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-14 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
+                    ))}
+                  </div>
+                ) : !slideDeckDetail ? (
+                  <p className="text-xs text-neutral-500 py-8 text-center">
+                    {slideFiles.length === 0
+                      ? 'No Google Slides presentations found in Drive yet.'
+                      : 'Select a presentation to view its slides.'}
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 bg-white dark:bg-[#0d1110] space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
+                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                          {slideDeckDetail.title}
+                        </h4>
+                        <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
+                          {slideDeckDetail.slides.length} slide{slideDeckDetail.slides.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      {slideDeckDetail.slides.length === 0 ? (
+                        <p className="text-xs text-neutral-500">No slides in this presentation yet.</p>
+                      ) : (
+                        <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/70 max-h-60 overflow-y-auto">
+                          {slideDeckDetail.slides.map((sl) => (
+                            <li key={sl.objectId} className="py-2.5 flex items-start gap-3 text-xs">
+                              <span className="font-mono tabular-nums text-neutral-400 w-5 shrink-0 pt-0.5">
+                                {sl.index}.
+                              </span>
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                                  {sl.title}
+                                </div>
+                                {sl.textPreview && (
+                                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 line-clamp-2">
+                                    {sl.textPreview}
+                                  </p>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={handleAppendSlide}
+                      className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 space-y-2.5 bg-neutral-50/50 dark:bg-[#0d1110]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                          Add slide to &ldquo;{slideDeckDetail.title}&rdquo;
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={fillStockSummarySlide}
+                          className="text-[11px] font-medium text-[#0e6f4e] dark:text-[#2bb584] hover:underline whitespace-nowrap shrink-0"
+                        >
+                          Fill stock summary
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={newSlideHeading}
+                        onChange={(e) => setNewSlideHeading(e.target.value)}
+                        placeholder="Slide heading"
+                        className="w-full h-9 px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                      />
+                      <textarea
+                        rows={4}
+                        value={newSlideBody}
+                        onChange={(e) => setNewSlideBody(e.target.value)}
+                        placeholder="Slide body text or bullet points (optional)..."
+                        className="w-full p-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-xs"
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          className="h-9 px-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add slide
+                        </button>
+                      </div>
                     </form>
                   </div>
                 )}

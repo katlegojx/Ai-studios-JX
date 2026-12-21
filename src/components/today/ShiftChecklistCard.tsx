@@ -2,6 +2,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Moon,
   Plus,
@@ -12,7 +14,15 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { CHECKLIST_AREAS } from '../../lib/constants';
 import { getRoleCapabilities } from '../../lib/rbac';
+import { formatShortDate, todayISO } from '../../lib/utils';
 import type { ChecklistShift } from '../../types';
+
+function shiftIsoDate(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 function formatClockTime(iso: string): string {
   if (!iso) return '';
@@ -23,6 +33,8 @@ function formatClockTime(iso: string): string {
 
 export function ShiftChecklistCard() {
   const {
+    checklistDate,
+    setChecklistDate,
     checklistItems,
     toggleChecklistItem,
     addChecklistItem,
@@ -31,6 +43,8 @@ export function ShiftChecklistCard() {
     profile,
   } = useApp();
 
+  const today = todayISO();
+  const isToday = checklistDate === today;
   const caps = getRoleCapabilities(profile?.role);
   const [activeShift, setActiveShift] = useState<ChecklistShift>(() =>
     new Date().getHours() < 14 ? 'opening' : 'closing'
@@ -89,8 +103,10 @@ export function ShiftChecklistCard() {
             </h2>
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
-            {activeShift === 'opening' ? 'Opening routine' : 'Closing routine'} · {doneCount} of {totalCount} complete
+            {isToday ? (activeShift === 'opening' ? 'Opening routine' : 'Closing routine') : `Archive · ${formatShortDate(checklistDate)}`}
+            {' · '}{doneCount} of {totalCount} complete
             {allComplete ? ' · Shift signed off' : ''}
+            {!isToday ? ' · Read-only' : ''}
           </p>
         </div>
 
@@ -137,7 +153,7 @@ export function ShiftChecklistCard() {
             </button>
           </div>
 
-          {caps.canManageChecklists && doneCount > 0 && (
+          {isToday && caps.canManageChecklists && doneCount > 0 && (
             <button
               type="button"
               onClick={() => void resetShiftChecklist(activeShift)}
@@ -149,7 +165,7 @@ export function ShiftChecklistCard() {
             </button>
           )}
 
-          {caps.canManageChecklists && (
+          {isToday && caps.canManageChecklists && (
             <button
               type="button"
               onClick={() => setAddingOpen((prev) => !prev)}
@@ -162,6 +178,52 @@ export function ShiftChecklistCard() {
         </div>
       </div>
 
+      {/* Date switcher strip */}
+      <div className="px-5 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/40 dark:bg-[#0d1110]/30 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setChecklistDate(shiftIsoDate(checklistDate, -1))}
+            aria-label="Previous day checklist"
+            className="h-8 w-8 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <input
+            type="date"
+            max={today}
+            value={checklistDate}
+            onChange={(e) => {
+              if (e.target.value) setChecklistDate(e.target.value);
+            }}
+            aria-label="Checklist date"
+            className="h-8 px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] font-mono text-xs tabular-nums text-neutral-800 dark:text-neutral-200"
+          />
+          <button
+            type="button"
+            disabled={isToday}
+            onClick={() => setChecklistDate(shiftIsoDate(checklistDate, 1))}
+            aria-label="Next day checklist"
+            className="h-8 w-8 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#151b19] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center disabled:opacity-40"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {!isToday && (
+          <div className="flex items-center gap-3 text-xs">
+            <span className="text-neutral-500 dark:text-neutral-400">Viewing archive</span>
+            <button
+              type="button"
+              onClick={() => setChecklistDate(today)}
+              className="font-medium text-[#0e6f4e] dark:text-[#2bb584] hover:underline whitespace-nowrap"
+            >
+              Back to today
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Slim completion bar */}
       <div className="h-1 w-full bg-neutral-100 dark:bg-neutral-800/90 overflow-hidden">
         <div
@@ -171,7 +233,7 @@ export function ShiftChecklistCard() {
       </div>
 
       {/* Manager/Owner custom checklist item composer */}
-      {caps.canManageChecklists && addingOpen && (
+      {isToday && caps.canManageChecklists && addingOpen && (
         <form
           onSubmit={(e) => void handleAddSubmit(e)}
           className="px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
@@ -223,7 +285,9 @@ export function ShiftChecklistCard() {
         <div className="p-8 text-center">
           <CheckCircle2 className="w-7 h-7 text-[#0e6f4e] dark:text-[#2bb584] mx-auto mb-2" />
           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-            No {activeShift} checks configured yet
+            {isToday
+              ? `No ${activeShift} checks configured yet`
+              : `No recorded ${activeShift} checks for ${formatShortDate(checklistDate)}`}
           </p>
         </div>
       ) : (
@@ -239,8 +303,11 @@ export function ShiftChecklistCard() {
                   type="button"
                   role="checkbox"
                   aria-checked={item.completed}
+                  disabled={!isToday}
                   onClick={() => void toggleChecklistItem(item.id)}
-                  className="flex items-center gap-3.5 min-w-0 flex-1 text-left py-1 focus:outline-none group"
+                  className={`flex items-center gap-3.5 min-w-0 flex-1 text-left py-1 focus:outline-none group ${
+                    !isToday ? 'cursor-default' : ''
+                  }`}
                 >
                   <span
                     className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
@@ -272,7 +339,7 @@ export function ShiftChecklistCard() {
                   </div>
                 </button>
 
-                {caps.canManageChecklists && item.is_custom && (
+                {isToday && caps.canManageChecklists && item.is_custom && (
                   <button
                     type="button"
                     aria-label={`Remove "${item.label}"`}

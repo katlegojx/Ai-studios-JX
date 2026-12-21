@@ -298,15 +298,16 @@ service cloud.firestore {
 
     function isValidHandoverNote(data, storeId, noteId) {
       return data.keys().hasAll(['id', 'shift', 'text', 'open_tasks', 'who', 'who_uid', 'when', 'store_id'])
-        && data.keys().hasOnly(['id', 'shift', 'text', 'open_tasks', 'who', 'who_uid', 'when', 'store_id'])
+        && data.keys().hasOnly(['id', 'shift', 'text', 'open_tasks', 'completed_tasks', 'who', 'who_uid', 'when', 'store_id'])
         && data.id == noteId
         && isValidId(data.id)
         && data.store_id == storeId
         && isValidString(data.shift, 1, 64)
         && isValidString(data.text, 0, 1000)
         && isValidStringList(data.open_tasks, 20)
+        && (!('completed_tasks' in data) || isValidStringList(data.completed_tasks, 20))
         && isValidString(data.who, 1, 120)
-        && data.who_uid == request.auth.uid
+        && isValidString(data.who_uid, 1, 128)
         && data.when is timestamp;
     }
 
@@ -657,13 +658,30 @@ service cloud.firestore {
         allow delete: if isValidId(storeId) && isValidId(deliveryId) && (isStoreOwner(storeId) || isStoreManager(storeId));
       }
 
-      // Handover notes (staff read only their own notes; owner/manager read store-wide)
+      // Handover notes (staff read/check off only their own notes; owner/manager store-wide)
       match /handover_notes/{noteId} {
         allow get, list: if isStoreOwner(storeId)
           || isStoreManager(storeId)
           || (isStoreMember(storeId) && existing().who_uid == request.auth.uid);
-        allow create: if isValidId(storeId) && isValidId(noteId) && isVerified() && isValidHandoverNote(incoming(), storeId, noteId) && incoming().when == request.time && isStoreStaffOrAbove(storeId);
-        allow update, delete: if false;
+        allow create: if isValidId(storeId)
+          && isValidId(noteId)
+          && isVerified()
+          && isValidHandoverNote(incoming(), storeId, noteId)
+          && incoming().who_uid == request.auth.uid
+          && incoming().when == request.time
+          && isStoreStaffOrAbove(storeId);
+        allow update: if isValidId(storeId)
+          && isValidId(noteId)
+          && isVerified()
+          && isValidHandoverNote(incoming(), storeId, noteId)
+          && incoming().who_uid == existing().who_uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['completed_tasks'])
+          && (
+            isStoreOwner(storeId)
+            || isStoreManager(storeId)
+            || (isStoreMember(storeId) && existing().who_uid == request.auth.uid)
+          );
+        allow delete: if false;
       }
 
       // Season plans

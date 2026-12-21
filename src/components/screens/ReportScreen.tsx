@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, Lock, Mail } from 'lucide-react';
+import { ChevronRight, Download, Lock, Mail } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { getRoleCapabilities } from '../../lib/rbac';
 import {
@@ -49,6 +49,7 @@ export function ReportScreen() {
     productEvents,
     notify,
     openWorkspace,
+    openProduct,
     hasMoreWasteEvents,
     loadingMoreWasteEvents,
     loadMoreWasteEvents,
@@ -57,6 +58,7 @@ export function ReportScreen() {
   } = useApp();
 
   const caps = getRoleCapabilities(profile?.role);
+  const productIdSet = useMemo(() => new Set(products.map((p) => p.id)), [products]);
   const [period, setPeriod] = useState<7 | 30 | 90>(30);
   const [trendMode, setTrendMode] = useState<'units' | 'value'>('units');
   const isDark =
@@ -315,22 +317,50 @@ export function ReportScreen() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                  {metrics.periodWaste.map((w) => (
-                    <tr key={w.id}>
-                      <td className="py-3 px-5 font-medium text-neutral-900 dark:text-neutral-100">
-                        {w.product_name}
-                      </td>
-                      <td className="py-3 px-3 text-xs capitalize text-neutral-600 dark:text-neutral-300">
-                        {w.reason}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
-                        {w.qty}
-                      </td>
-                      <td className="py-3 px-5 text-right text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                        {formatRelativeTime(w.when)}
-                      </td>
-                    </tr>
-                  ))}
+                  {metrics.periodWaste.map((w) => {
+                    const exists = Boolean(w.product_id && productIdSet.has(w.product_id));
+                    return (
+                      <tr
+                        key={w.id}
+                        onClick={exists ? () => openProduct(w.product_id, 'view') : undefined}
+                        className={
+                          exists
+                            ? 'cursor-pointer hover:bg-neutral-50/80 dark:hover:bg-neutral-800/40 transition-colors'
+                            : 'opacity-75'
+                        }
+                      >
+                        <td className="py-3 px-5 font-medium text-neutral-900 dark:text-neutral-100">
+                          {exists ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openProduct(w.product_id, 'view');
+                              }}
+                              className="inline-flex items-center gap-1.5 text-left hover:text-[#0e6f4e] dark:hover:text-[#2bb584] focus:outline-none focus-visible:underline"
+                            >
+                              <span>{w.product_name}</span>
+                              <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                            </button>
+                          ) : (
+                            <span>
+                              {w.product_name}{' '}
+                              <span className="text-xs font-normal text-neutral-400">· Removed</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-xs capitalize text-neutral-600 dark:text-neutral-300">
+                          {w.reason}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+                          {w.qty}
+                        </td>
+                        <td className="py-3 px-5 text-right text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                          {formatRelativeTime(w.when)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               {hasMoreWasteEvents && (
@@ -752,25 +782,53 @@ export function ReportScreen() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {metrics.periodWaste.map((w) => (
-                  <tr key={w.id}>
-                    <td className="py-3 px-5 font-medium text-neutral-900 dark:text-neutral-100">
-                      {w.product_name}
-                    </td>
-                    <td className="py-3 px-3 text-xs capitalize text-neutral-600 dark:text-neutral-300">
-                      {w.reason}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
-                      {w.qty}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
-                      {formatZAR(w.value)}
-                    </td>
-                    <td className="py-3 px-5 text-right text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                      {w.who} · {formatRelativeTime(w.when)}
-                    </td>
-                  </tr>
-                ))}
+                {metrics.periodWaste.map((w) => {
+                  const exists = Boolean(w.product_id && productIdSet.has(w.product_id));
+                  return (
+                    <tr
+                      key={w.id}
+                      onClick={exists ? () => openProduct(w.product_id, 'view') : undefined}
+                      className={
+                        exists
+                          ? 'cursor-pointer hover:bg-neutral-50/80 dark:hover:bg-neutral-800/40 transition-colors'
+                          : 'opacity-75'
+                      }
+                    >
+                      <td className="py-3 px-5 font-medium text-neutral-900 dark:text-neutral-100">
+                        {exists ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProduct(w.product_id, 'view');
+                            }}
+                            className="inline-flex items-center gap-1.5 text-left hover:text-[#0e6f4e] dark:hover:text-[#2bb584] focus:outline-none focus-visible:underline"
+                          >
+                            <span>{w.product_name}</span>
+                            <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                          </button>
+                        ) : (
+                          <span>
+                            {w.product_name}{' '}
+                            <span className="text-xs font-normal text-neutral-400">· Removed</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-xs capitalize text-neutral-600 dark:text-neutral-300">
+                        {w.reason}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+                        {w.qty}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
+                        {formatZAR(w.value)}
+                      </td>
+                      <td className="py-3 px-5 text-right text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                        {w.who} · {formatRelativeTime(w.when)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             {hasMoreWasteEvents && (

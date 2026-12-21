@@ -19,6 +19,7 @@ export function TeamScreen() {
     handoverNotes,
     createInvite,
     addHandoverNote,
+    toggleHandoverTask,
     changeMemberRole,
     removeMember,
     notify,
@@ -333,31 +334,70 @@ export function TeamScreen() {
             <p className="p-6 text-xs text-neutral-500 text-center">No handover notes logged yet.</p>
           ) : (
             <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-              {handoverNotes.map((note) => (
-                <div key={note.id} className="p-5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#0e6f4e] dark:text-[#2bb584] uppercase tracking-wide">
-                      {note.shift}
-                    </span>
-                    <span className="text-[11px] text-neutral-400 tabular-nums">
-                      {note.who} · {formatRelativeTime(note.when)}
-                    </span>
+              {handoverNotes.map((note) => {
+                const tasks = note.open_tasks || [];
+                const completedSet = new Set(note.completed_tasks || []);
+                const doneTasksCount = tasks.filter((t) => completedSet.has(t)).length;
+                return (
+                  <div key={note.id} className="p-5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[#0e6f4e] dark:text-[#2bb584] uppercase tracking-wide">
+                          {note.shift}
+                        </span>
+                        {tasks.length > 0 && (
+                          <span className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">
+                            · {doneTasksCount}/{tasks.length} tasks done
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-neutral-400 tabular-nums">
+                        {note.who} · {formatRelativeTime(note.when)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap leading-relaxed">
+                      {note.text}
+                    </p>
+                    {tasks.length > 0 && (
+                      <ul className="space-y-1.5 pt-1">
+                        {tasks.map((ot, i) => {
+                          const isDone = completedSet.has(ot);
+                          return (
+                            <li key={`${note.id}-task-${i}`}>
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isDone}
+                                onClick={() => void toggleHandoverTask(note.id, ot)}
+                                className="w-full text-left flex items-center gap-2.5 py-1 group focus:outline-none"
+                              >
+                                <span
+                                  className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                    isDone
+                                      ? 'bg-[#0e6f4e] border-[#0e6f4e] dark:bg-[#2bb584] dark:border-[#2bb584] text-white dark:text-[#081511]'
+                                      : 'border-neutral-300 dark:border-neutral-600 bg-white dark:bg-[#151b19] group-hover:border-[#0e6f4e] dark:group-hover:border-[#2bb584]'
+                                  }`}
+                                >
+                                  {isDone && <Check className="w-3 h-3 stroke-[2.5]" />}
+                                </span>
+                                <span
+                                  className={`text-xs transition-colors ${
+                                    isDone
+                                      ? 'line-through text-neutral-400 dark:text-neutral-500'
+                                      : 'text-neutral-700 dark:text-neutral-300'
+                                  }`}
+                                >
+                                  {ot}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
-                  <p className="text-xs text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap leading-relaxed">
-                    {note.text}
-                  </p>
-                  {note.open_tasks && note.open_tasks.length > 0 && (
-                    <ul className="space-y-1 pt-1">
-                      {note.open_tasks.map((ot, i) => (
-                        <li key={i} className="text-xs text-neutral-600 dark:text-neutral-400 flex items-center gap-1.5 font-mono">
-                          <span className="text-[#0e6f4e] dark:text-[#2bb584]">[ ]</span>
-                          <span>{ot}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
